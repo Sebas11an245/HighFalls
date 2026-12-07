@@ -1,0 +1,3520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>High Falls State Park | Time Explorer</title>
+
+  <!-- Google Fonts: Oswald (Display/Headings) & Inter (UI/Body) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            forest: '#233F2B',
+            forestDark: '#192E1F',
+            sage: '#7E9084',
+            mist: '#D9E1DD',
+            mistLight: '#EDF2EF',
+            accentYellow: '#FACE00',
+            charcoal: '#1A241D',
+          },
+          fontFamily: {
+            display: ['Oswald', 'sans-serif'],
+            sans: ['Inter', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <style>
+    /* Locked 100vw x 100vh kiosk viewport — zero outer page scrolling */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background-color: #233F2B;
+      color: #1A241D;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Static, non-zoomable, proportionally scaled unified SVG maps */
+    #main-map,
+    #itinerary-map {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /*
+     * CRITICAL SVG PIN POSITIONING RULE:
+     * NEVER apply CSS transform to .poi-pin (default or :hover), because CSS transform
+     * overrides the SVG transform="translate(x, y)" attribute and snaps pins to (0, 0).
+     * All hover/pop animations MUST live exclusively on .pin-inner.
+     */
+    .poi-pin {
+      cursor: pointer;
+    }
+
+    .poi-pin .pin-inner {
+      transform-box: fill-box;
+      transform-origin: center bottom;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .poi-pin:hover .pin-inner {
+      transform: scale(1.1) translateY(-3px);
+    }
+
+    /* Animated waterfall whitewater */
+    @keyframes waterFlow {
+      0% { stroke-dashoffset: 24; }
+      100% { stroke-dashoffset: 0; }
+    }
+    .waterfall-stream {
+      stroke-dasharray: 6 6;
+      animation: waterFlow 1.1s linear infinite;
+    }
+
+    /* Kiosk star pulse */
+    @keyframes kioskPulse {
+      0%, 100% { opacity: 0.25; }
+      50% { opacity: 0.55; }
+    }
+    .kiosk-pulse-ring {
+      animation: kioskPulse 2.2s ease-in-out infinite;
+    }
+
+    /* Idle / Attract Screen Mode */
+    body.idle-mode #map-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw !important;
+      height: 100vh !important;
+      z-index: 40;
+    }
+    body.idle-mode #main-map-pins,
+    body.idle-mode #kiosk-home-marker,
+    body.idle-mode #map-controls-top,
+    body.idle-mode #map-legend-bottom {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: opacity 0.3s ease;
+    }
+
+    #idle-overlay {
+      background: radial-gradient(circle at center, rgba(25, 46, 31, 0.52) 0%, rgba(17, 25, 20, 0.78) 100%);
+      transition: opacity 0.4s ease, visibility 0.4s ease;
+    }
+    #idle-overlay.idle-hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    @keyframes idleEraSwap {
+      0% { opacity: 0; transform: translateY(10px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    .idle-era-animate {
+      animation: idleEraSwap 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes touchRipple {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(250, 206, 0, 0.55); }
+      70% { transform: scale(1); box-shadow: 0 0 0 14px rgba(250, 206, 0, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(250, 206, 0, 0); }
+    }
+    .idle-touch-pill {
+      animation: touchRipple 2.2s infinite;
+    }
+
+    /* Street vs Satellite Map Theme Classes */
+    #main-map .sat-only { opacity: 0; transition: opacity 0.3s ease; }
+    #main-map .street-only { opacity: 1; transition: opacity 0.3s ease; }
+    #main-map.mode-satellite .sat-only { opacity: 1; }
+    #main-map.mode-satellite .street-only { opacity: 0; }
+
+    /* Smooth era layer cross-fade */
+    #main-map .era-overlay {
+      transition: opacity 0.35s ease;
+      pointer-events: none;
+    }
+
+    /* Era-Specific Base Map Themes (Street Mode) */
+    #main-map .map-bg,
+    #main-map .park-lawn,
+    #main-map .gorge-cliff,
+    #main-map .river-water {
+      transition: fill 0.4s ease, stroke 0.4s ease, opacity 0.4s ease;
+    }
+
+    /* 1600s: Lush Pre-Industrial Forest & Deep Natural Gorge */
+    #main-map.era-theme-1600s:not(.mode-satellite) .map-bg { fill: #C8DFC6; }
+    #main-map.era-theme-1600s:not(.mode-satellite) .park-lawn { fill: #9EC79E; }
+    #main-map.era-theme-1600s:not(.mode-satellite) .gorge-cliff { fill: #7FA982; }
+
+    /* 1700s: Antique Cartographic Parchment Tone */
+    #main-map.era-theme-1700s:not(.mode-satellite) .map-bg { fill: #F1E4C8; }
+    #main-map.era-theme-1700s:not(.mode-satellite) .park-lawn { fill: #E4D4AF; }
+    #main-map.era-theme-1700s:not(.mode-satellite) .gorge-cliff { fill: #D1BE94; }
+    #main-map.era-theme-1700s:not(.mode-satellite) .river-water { fill: #A9C2C4; }
+
+    /* 1800s: Architectural Blueprint / Urban Plat Map */
+    #main-map.era-theme-1800s:not(.mode-satellite) .map-bg { fill: #1D3B5C; }
+    #main-map.era-theme-1800s:not(.mode-satellite) .park-lawn { fill: #234970; }
+    #main-map.era-theme-1800s:not(.mode-satellite) .gorge-cliff { fill: #193452; }
+    #main-map.era-theme-1800s:not(.mode-satellite) .river-water { fill: #2E6491; }
+
+    /* 1900s: Textured Heavy-Industrial Drafting Map */
+    #main-map.era-theme-1900s:not(.mode-satellite) .map-bg { fill: #CFCBC2; }
+    #main-map.era-theme-1900s:not(.mode-satellite) .park-lawn { fill: #B7B3A8; }
+    #main-map.era-theme-1900s:not(.mode-satellite) .gorge-cliff { fill: #9A958A; }
+    #main-map.era-theme-1900s:not(.mode-satellite) .river-water { fill: #4E7A91; }
+
+    /* Present: Bright Modern Park & Street Map */
+    #main-map.era-theme-present:not(.mode-satellite) .map-bg { fill: #F0F4F1; }
+    #main-map.era-theme-present:not(.mode-satellite) .park-lawn { fill: #9BE0A2; }
+    #main-map.era-theme-present:not(.mode-satellite) .gorge-cliff { fill: #7CC787; }
+    #main-map.era-theme-present:not(.mode-satellite) .river-water { fill: #58B4E0; }
+
+    #main-map.mode-satellite .map-bg { fill: #1F2A23; }
+    #main-map.mode-satellite .park-lawn { fill: #2E4D37; }
+    #main-map.mode-satellite .gorge-cliff { fill: #3A423C; }
+    #main-map.mode-satellite .river-water { fill: #1D4B63; }
+    #main-map.mode-satellite .road-major { stroke: #4D5751; }
+    #main-map.mode-satellite .road-minor { stroke: #39423D; }
+    #main-map.mode-satellite .street-label { fill: #D9E1DD; }
+
+    /* Custom subtle scrollbar for contained lists */
+    .kiosk-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .kiosk-scroll::-webkit-scrollbar-track {
+      background: #D9E1DD;
+      border-radius: 6px;
+    }
+    .kiosk-scroll::-webkit-scrollbar-thumb {
+      background: #7E9084;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body class="bg-forest text-charcoal">
+
+  <!-- ==================== LOCKED 10 / 60 / 30 KIOSK SHELL ==================== -->
+  <div id="kiosk-shell" class="w-screen h-screen flex flex-col overflow-hidden bg-mist">
+
+    <!-- BAND 1: TOP HEADER BAR (10%) -->
+    <header class="h-[10%] shrink-0 bg-forest text-white px-4 sm:px-6 flex items-center justify-between border-b border-forestDark z-20">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="bg-accentYellow text-charcoal font-display font-bold text-xs sm:text-sm md:text-base tracking-wider px-2.5 sm:px-3 py-1 rounded uppercase shrink-0">
+          HIGH FALLS
+        </span>
+        <h1 class="font-display font-semibold text-base sm:text-xl md:text-2xl tracking-wide truncate">
+          High Falls State Park <span class="text-sage mx-1">|</span> <span class="text-mist">Time Explorer</span>
+        </h1>
+      </div>
+      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <button
+          id="btn-help"
+          type="button"
+          class="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-forestDark/80 hover:bg-white/15 border border-sage/40 text-xs sm:text-sm font-medium text-mist transition flex items-center gap-1.5"
+        >
+          <span class="font-bold text-accentYellow">[?]</span>
+          <span>Help</span>
+        </button>
+        <button
+          id="btn-idle"
+          type="button"
+          class="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-forestDark/80 hover:bg-white/15 border border-sage/40 text-xs sm:text-sm font-medium text-mist transition flex items-center gap-1.5"
+        >
+          <span class="text-accentYellow">◐</span>
+          <span>Idle Screen</span>
+        </button>
+        <button
+          id="btn-reset"
+          type="button"
+          class="px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-lg bg-forestDark/80 hover:bg-white/15 border border-sage/40 text-xs sm:text-sm font-medium text-mist transition flex items-center gap-1.5"
+        >
+          <span>↺</span>
+          <span>Reset</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- BAND 2: MAIN MAP VIEWPORT (60%) -->
+    <main id="map-stage" class="relative h-[60%] shrink-0 min-h-0 overflow-hidden bg-[#cfd8d3]">
+
+      <!-- Street / Satellite Toggle Pill (Top-Left) -->
+      <div id="map-controls-top" class="absolute top-3 left-3 z-10 flex items-center gap-2 transition-opacity duration-300">
+        <div class="flex items-center bg-white/95 backdrop-blur-sm p-1 rounded-xl shadow-md border border-sage/40">
+          <button
+            id="btn-mode-street"
+            type="button"
+            class="px-3 py-1 rounded-lg text-xs font-semibold transition bg-forest text-white"
+          >
+            Street
+          </button>
+          <button
+            id="btn-mode-satellite"
+            type="button"
+            class="px-3 py-1 rounded-lg text-xs font-semibold transition text-forest hover:bg-mist"
+          >
+            Satellite
+          </button>
+        </div>
+
+        <div class="hidden sm:flex bg-white/90 backdrop-blur-sm rounded-full w-9 h-9 shadow-md border border-sage/40 items-center justify-center pointer-events-none" aria-hidden="true">
+          <svg viewBox="0 0 48 48" class="w-7 h-7">
+            <circle cx="24" cy="24" r="21" fill="none" stroke="#7E9084" stroke-width="1.2" />
+            <polygon points="24,5 28,24 24,20 20,24" fill="#233F2B" />
+            <polygon points="24,43 28,24 24,28 20,24" fill="#7E9084" />
+            <text x="24" y="13" text-anchor="middle" font-family="Oswald, sans-serif" font-size="8" font-weight="700" fill="#FACE00">N</text>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Dynamic Era Layer Legend Pill (Bottom-Left) -->
+      <div id="map-legend-bottom" class="absolute bottom-3 left-3 z-10 max-w-[92%] sm:max-w-2xl flex flex-wrap items-center gap-2 pointer-events-none transition-opacity duration-300">
+        <div class="bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-md border border-sage/40 flex items-center gap-2 max-w-full">
+          <span id="legend-era-tag" class="bg-forest text-accentYellow font-display font-bold text-[11px] px-2 py-0.5 rounded uppercase tracking-wider shrink-0">
+            1600s
+          </span>
+          <span id="legend-era-features" class="text-[11px] sm:text-xs font-semibold text-forest truncate">
+            Old-Growth Forest • Portage Footpath • No Bridges
+          </span>
+        </div>
+
+        <!-- Dynamic Bridge Style Key (Auto-shown in eras with bridges) -->
+        <div id="bridge-style-key" class="hidden bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-md border border-sage/40 items-center gap-3 text-[11px] font-semibold text-forest">
+          <span id="key-vehicle" class="inline-flex items-center gap-1.5">
+            <svg viewBox="0 0 28 14" class="w-7 h-3.5 shrink-0" aria-hidden="true">
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#374151" stroke-width="11" stroke-linecap="butt" />
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#525D57" stroke-width="8" stroke-linecap="butt" />
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#FACC15" stroke-width="1.5" stroke-dasharray="4 3" />
+            </svg>
+            <span>Vehicle Bridge</span>
+          </span>
+          <span id="key-pedestrian" class="inline-flex items-center gap-1.5">
+            <svg viewBox="0 0 28 14" class="w-7 h-3.5 shrink-0" aria-hidden="true">
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#233F2B" stroke-width="9" stroke-linecap="round" />
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#EFE7D6" stroke-width="5.5" stroke-linecap="round" />
+              <line x1="2" y1="7" x2="26" y2="7" stroke="#C8B99B" stroke-width="5" stroke-dasharray="1.5 3.5" />
+            </svg>
+            <span>Pedestrian Only</span>
+          </span>
+          <span id="key-rail" class="inline-flex items-center gap-1.5">
+            <svg viewBox="0 0 28 14" class="w-7 h-3.5 shrink-0" aria-hidden="true">
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#2B2623" stroke-width="8" />
+              <line x1="1" y1="7" x2="27" y2="7" stroke="#785A40" stroke-width="6" stroke-dasharray="2 3" />
+              <line x1="1" y1="5" x2="27" y2="5" stroke="#CBD5E1" stroke-width="1" />
+              <line x1="1" y1="9" x2="27" y2="9" stroke="#CBD5E1" stroke-width="1" />
+            </svg>
+            <span>Rail Bridge</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- INLINE STATIC PROPORTIONALLY SCALED SVG MAP (viewBox 1200 x 720) -->
+      <svg
+        id="main-map"
+        class="era-theme-1600s"
+        viewBox="0 0 1200 720"
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="High Falls State Park Interactive Gorge Map"
+      >
+        <defs>
+          <filter id="pinDropShadow" x="-30%" y="-30%" width="160%" height="180%">
+            <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.28" />
+          </filter>
+          <linearGradient id="riverGrad" x1="100%" y1="100%" x2="0%" y2="0%">
+            <stop offset="0%" stop-color="#5AA5C9" />
+            <stop offset="50%" stop-color="#74BCDD" />
+            <stop offset="100%" stop-color="#539CC0" />
+          </linearGradient>
+          <radialGradient id="fallsMist" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95" />
+            <stop offset="60%" stop-color="#E6F5FC" stop-opacity="0.55" />
+            <stop offset="100%" stop-color="#74BCDD" stop-opacity="0" />
+          </radialGradient>
+
+          <!-- 1700s Antique Parchment Paper Grain & Hatching -->
+          <pattern id="parchmentPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+            <path d="M 0 16 H 32 M 16 0 V 32" stroke="#C7B289" stroke-width="0.45" opacity="0.28" />
+            <circle cx="8" cy="10" r="0.8" fill="#A68D60" opacity="0.25" />
+            <circle cx="24" cy="22" r="0.7" fill="#8C734B" opacity="0.22" />
+            <circle cx="20" cy="6" r="0.6" fill="#A68D60" opacity="0.2" />
+          </pattern>
+
+          <!-- 1800s Architectural Blueprint Drafting Grid -->
+          <pattern id="blueprintGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+            <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#6FA3D6" stroke-width="0.6" opacity="0.32" />
+            <path d="M 14 0 L 14 28 M 0 14 L 28 14" fill="none" stroke="#6FA3D6" stroke-width="0.3" opacity="0.18" />
+          </pattern>
+
+          <!-- 1900s Heavy Industrial Cross-Hatch & Yard Texture -->
+          <pattern id="industrialHatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="10" stroke="#4A453E" stroke-width="1.2" opacity="0.35" />
+          </pattern>
+          <pattern id="industrialGrain" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M 0 12 L 24 12 M 12 0 L 12 24" stroke="#858076" stroke-width="0.5" opacity="0.24" />
+            <rect x="4" y="4" width="2" height="2" fill="#6E6960" opacity="0.18" />
+            <rect x="16" y="16" width="2" height="2" fill="#6E6960" opacity="0.18" />
+          </pattern>
+        </defs>
+
+        <!-- ==================== PERMANENT BASE GEOGRAPHY (GORGE, GENESEE RIVER & HIGH FALLS) ==================== -->
+        <g id="base-geography">
+          <!-- Adaptive Era / Satellite Canvas Background -->
+          <rect class="map-bg" x="0" y="0" width="1200" height="720" fill="#D9E1DD" />
+
+          <!-- Outer Gorge Park Footprint -->
+          <path
+            class="park-lawn"
+            d="M 40 175 Q 210 145, 390 165 Q 560 180, 720 145 Q 880 130, 1020 180 L 1065 320 Q 1085 460, 1020 560 Q 880 615, 700 595 Q 520 575, 360 515 Q 180 465, 40 410 Z"
+            fill="#9EC79E"
+          />
+
+          <!-- Inner Gorge Cliff Escarpment -->
+          <path
+            class="gorge-cliff"
+            d="M 40 220 Q 230 200, 415 240 Q 580 265, 755 230 Q 895 210, 985 275 L 1015 440 Q 930 535, 750 510 Q 560 495, 390 435 Q 200 390, 40 355 Z"
+            fill="#7FA982"
+            opacity="0.78"
+          />
+
+          <!-- Genesee River Channel (OLIN Orientation: SE Upper River -> High Falls -> NW Lower Gorge) -->
+          <path
+            class="river-water"
+            d="M 1180 495 Q 1060 435, 955 365 Q 895 325, 845 300 Q 770 265, 695 285 Q 600 315, 495 335 Q 375 355, 255 335 Q 145 315, 20 285 L 20 355 Q 155 385, 275 405 Q 405 425, 535 405 Q 655 385, 750 355 Q 840 330, 915 385 Q 1020 460, 1180 555 Z"
+            fill="url(#riverGrad)"
+          />
+
+          <!-- Subtle Downstream River Current Lines -->
+          <g fill="none" stroke="#E6F5FC" stroke-width="1.8" stroke-linecap="round" opacity="0.45">
+            <path d="M 1135 512 Q 1030 455, 935 388" stroke-dasharray="14 10" />
+            <path d="M 815 318 Q 740 318, 635 348 Q 515 378, 375 382 Q 225 372, 60 325" stroke-dasharray="18 14" />
+            <path d="M 620 368 Q 495 395, 345 396 Q 210 385, 85 344" stroke-dasharray="12 12" />
+          </g>
+
+          <!-- High Falls 96-Foot Cataract, Plunge Mist & Animated Whitewater -->
+          <g id="high-falls-cascade">
+            <ellipse cx="876" cy="314" rx="54" ry="38" fill="url(#fallsMist)" />
+            <path d="M 858 282 Q 885 312, 912 342" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" opacity="0.96" />
+            <path class="waterfall-stream" d="M 862 288 L 842 308 M 874 300 L 854 322 M 886 312 L 866 334 M 898 325 L 878 346" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" opacity="0.9" />
+          </g>
+
+          <!-- Mid-River Lower Basin Island (at 695, 285) -->
+          <path
+            class="park-lawn"
+            d="M 655 295 Q 690 262, 735 276 Q 748 294, 712 310 Q 670 316, 655 295 Z"
+            fill="#9EC79E"
+            stroke="#3B6943"
+            stroke-width="2"
+          />
+
+          <!-- Satellite-Only Canopy Texture Accents -->
+          <g class="sat-only" fill="#23402B" opacity="0.55">
+            <circle cx="150" cy="195" r="42" /><circle cx="310" cy="185" r="46" /><circle cx="620" cy="175" r="38" />
+            <circle cx="960" cy="220" r="44" /><circle cx="240" cy="455" r="45" /><circle cx="460" cy="520" r="48" />
+            <circle cx="880" cy="555" r="44" />
+          </g>
+        </g>
+
+        <!-- ==================== ERA 1: 1600s (SENECA TERRITORY — DENSE OLD-GROWTH FOREST) ==================== -->
+        <g id="era-1600s" class="era-overlay" opacity="1">
+          <!-- Subtle Topographic Contour Lines across Natural Rim -->
+          <g fill="none" stroke="#5E8B63" stroke-width="1.4" opacity="0.45">
+            <path d="M 0 145 Q 240 110, 480 135 Q 760 115, 1020 145 Q 1120 165, 1200 155" />
+            <path d="M 0 95 Q 300 70, 620 85 Q 920 65, 1200 95" />
+            <path d="M 0 455 Q 260 495, 540 545 Q 840 595, 1200 620" />
+            <path d="M 0 530 Q 320 580, 660 635 Q 940 665, 1200 680" />
+          </g>
+
+          <!-- Deep Undergrowth Canopy Base Masses (filling outer empty space) -->
+          <g fill="#4F7D56" opacity="0.62">
+            <!-- North/East Rim Forest Belt -->
+            <circle cx="35" cy="55" r="68" /><circle cx="120" cy="45" r="72" /><circle cx="215" cy="52" r="66" />
+            <circle cx="310" cy="40" r="74" /><circle cx="415" cy="55" r="68" /><circle cx="520" cy="42" r="72" />
+            <circle cx="630" cy="48" r="70" /><circle cx="745" cy="44" r="74" /><circle cx="855" cy="52" r="68" />
+            <circle cx="965" cy="48" r="76" /><circle cx="1080" cy="55" r="78" /><circle cx="1175" cy="70" r="72" />
+            <circle cx="75" cy="135" r="56" /><circle cx="185" cy="128" r="52" /><circle cx="295" cy="125" r="54" />
+            <circle cx="425" cy="135" r="50" /><circle cx="545" cy="125" r="54" /><circle cx="675" cy="120" r="52" />
+            <circle cx="795" cy="118" r="48" /><circle cx="985" cy="145" r="58" /><circle cx="1125" cy="175" r="66" />
+            <circle cx="1165" cy="275" r="64" /><circle cx="1145" cy="365" r="56" />
+            <!-- Far West Forest Belt -->
+            <circle cx="45" cy="215" r="52" /><circle cx="125" cy="225" r="44" />
+            <circle cx="38" cy="435" r="58" /><circle cx="120" cy="465" r="54" />
+            <!-- South/West Rim Forest Belt -->
+            <circle cx="50" cy="565" r="74" /><circle cx="155" cy="575" r="72" /><circle cx="265" cy="595" r="76" />
+            <circle cx="385" cy="610" r="78" /><circle cx="505" cy="625" r="74" /><circle cx="625" cy="638" r="72" />
+            <circle cx="745" cy="645" r="76" /><circle cx="870" cy="648" r="74" /><circle cx="995" cy="645" r="78" />
+            <circle cx="1115" cy="645" r="76" /><circle cx="1185" cy="590" r="64" />
+            <circle cx="80" cy="685" r="68" /><circle cx="215" cy="690" r="72" /><circle cx="355" cy="695" r="68" />
+            <circle cx="505" cy="700" r="70" /><circle cx="665" cy="702" r="72" /><circle cx="835" cy="700" r="70" />
+            <circle cx="1015" cy="698" r="74" /><circle cx="1155" cy="695" r="68" />
+            <!-- Mid-Gorge Pocket Groves (away from POI pins) -->
+            <circle cx="240" cy="465" r="46" /><circle cx="355" cy="495" r="48" />
+            <circle cx="480" cy="535" r="46" /><circle cx="615" cy="560" r="48" />
+            <circle cx="965" cy="555" r="46" /><circle cx="1065" cy="565" r="52" />
+          </g>
+
+          <!-- Mid-Tone Layered Tree Crowns -->
+          <g fill="#3B6943" opacity="0.72">
+            <circle cx="65" cy="75" r="34" /><circle cx="155" cy="68" r="38" /><circle cx="255" cy="82" r="32" />
+            <circle cx="360" cy="72" r="36" /><circle cx="465" cy="88" r="34" /><circle cx="575" cy="75" r="38" />
+            <circle cx="685" cy="82" r="34" /><circle cx="795" cy="72" r="36" /><circle cx="910" cy="84" r="38" />
+            <circle cx="1030" cy="78" r="40" /><circle cx="1135" cy="110" r="38" /><circle cx="1085" cy="225" r="36" />
+            <circle cx="1145" cy="315" r="34" /><circle cx="145" cy="175" r="28" /><circle cx="265" cy="175" r="30" />
+            <circle cx="385" cy="178" r="28" /><circle cx="520" cy="168" r="26" /><circle cx="655" cy="158" r="26" />
+            <circle cx="85" cy="495" r="34" /><circle cx="195" cy="525" r="36" /><circle cx="315" cy="555" r="38" />
+            <circle cx="445" cy="575" r="36" /><circle cx="575" cy="595" r="38" /><circle cx="705" cy="605" r="36" />
+            <circle cx="835" cy="610" r="38" /><circle cx="965" cy="600" r="36" /><circle cx="1085" cy="608" r="38" />
+            <circle cx="135" cy="640" r="40" /><circle cx="285" cy="655" r="42" /><circle cx="445" cy="665" r="40" />
+            <circle cx="615" cy="672" r="38" /><circle cx="785" cy="675" r="40" /><circle cx="955" cy="668" r="42" />
+            <circle cx="1125" cy="668" r="38" />
+          </g>
+
+          <!-- Bright Sunlit Canopy Highlights & Conifer Clusters -->
+          <g fill="#73A876" opacity="0.78">
+            <circle cx="58" cy="68" r="18" /><circle cx="148" cy="60" r="20" /><circle cx="248" cy="74" r="16" />
+            <circle cx="352" cy="64" r="19" /><circle cx="458" cy="80" r="18" /><circle cx="568" cy="68" r="20" />
+            <circle cx="678" cy="74" r="17" /><circle cx="788" cy="65" r="19" /><circle cx="902" cy="76" r="20" />
+            <circle cx="1022" cy="70" r="21" /><circle cx="1128" cy="102" r="20" /><circle cx="1078" cy="218" r="18" />
+            <circle cx="78" cy="488" r="18" /><circle cx="188" cy="518" r="19" /><circle cx="308" cy="548" r="20" />
+            <circle cx="438" cy="568" r="18" /><circle cx="568" cy="588" r="20" /><circle cx="698" cy="598" r="19" />
+            <circle cx="828" cy="602" r="20" /><circle cx="958" cy="592" r="19" /><circle cx="1078" cy="600" r="20" />
+            <circle cx="128" cy="632" r="21" /><circle cx="278" cy="646" r="22" /><circle cx="438" cy="658" r="20" />
+            <circle cx="608" cy="664" r="19" /><circle cx="778" cy="666" r="21" /><circle cx="948" cy="660" r="22" />
+          </g>
+
+          <!-- Gorge Floor Pine & Fern Tufts near Riverbanks -->
+          <g fill="#2C5735" opacity="0.68">
+            <circle cx="220" cy="225" r="18" /><circle cx="245" cy="218" r="14" /><circle cx="315" cy="238" r="16" />
+            <circle cx="415" cy="255" r="18" /><circle cx="525" cy="242" r="16" /><circle cx="605" cy="222" r="18" />
+            <circle cx="305" cy="445" r="17" /><circle cx="332" cy="452" r="14" /><circle cx="435" cy="472" r="18" />
+            <circle cx="555" cy="502" r="17" /><circle cx="675" cy="525" r="16" /><circle cx="995" cy="495" r="18" />
+          </g>
+
+          <!-- Seasonal Fishing Shoal Ripples around Island -->
+          <g fill="none" stroke="#E6F5FC" stroke-width="2" stroke-dasharray="5 5" opacity="0.88">
+            <ellipse cx="695" cy="288" rx="60" ry="28" />
+            <ellipse cx="695" cy="288" rx="74" ry="36" opacity="0.55" />
+          </g>
+          <!-- Seneca Gorge Rim Portage Footpath -->
+          <path d="M 975 565 Q 885 535, 805 505 Q 655 470, 505 445 Q 335 420, 165 385" fill="none" stroke="#233F2B" stroke-width="4.5" stroke-dasharray="9 7" opacity="0.9" />
+          <rect x="572" y="452" width="196" height="22" rx="8" fill="#EDF2EF" opacity="0.9" />
+          <text x="582" y="467" font-family="Inter, sans-serif" font-size="12" font-style="italic" fill="#233F2B" font-weight="700">
+            Seneca Gorge Rim Portage Trail
+          </text>
+        </g>
+
+        <!-- ==================== ERA 2: 1700s (EARLY EUROPEAN SURVEY — ANTIQUE CARTOGRAPHIC PARCHMENT) ==================== -->
+        <g id="era-1700s" class="era-overlay" opacity="0">
+          <!-- Parchment Grain Overlay & Engraved Double Cartographic Border -->
+          <rect x="0" y="0" width="1200" height="720" fill="url(#parchmentPattern)" />
+          <rect x="14" y="14" width="1172" height="692" fill="none" stroke="#8C6D46" stroke-width="2.5" opacity="0.65" />
+          <rect x="20" y="20" width="1160" height="680" fill="none" stroke="#8C6D46" stroke-width="1" stroke-dasharray="16 6" opacity="0.55" />
+
+          <!-- Subtle Compass Rhumb Lines -->
+          <g stroke="#9E825B" stroke-width="0.8" opacity="0.32">
+            <line x1="115" y1="620" x2="540" y2="120" />
+            <line x1="115" y1="620" x2="880" y2="620" />
+            <line x1="115" y1="620" x2="115" y2="110" />
+            <circle cx="115" cy="620" r="36" fill="none" stroke="#8C6D46" stroke-width="1.2" opacity="0.6" />
+            <polygon points="115,588 120,620 115,612 110,620" fill="#785A37" opacity="0.65" />
+          </g>
+
+          <!-- Detailed Cartographic Riverbank Ripples, Island Contours & Cliff Hachures -->
+          <g fill="none" stroke="#6B5335" stroke-width="1.2" opacity="0.72">
+            <!-- Fine Ink Shoreline Outlines -->
+            <path d="M 1180 495 Q 1060 435, 955 365 Q 895 325, 845 300 Q 770 265, 695 285 Q 600 315, 495 335 Q 375 355, 255 335 Q 145 315, 20 285" />
+            <path d="M 20 355 Q 155 385, 275 405 Q 405 425, 535 405 Q 655 385, 750 355 Q 840 330, 915 385 Q 1020 460, 1180 555" />
+            <!-- Inner Parallel Water Engraving Lines -->
+            <path d="M 1165 508 Q 1050 450, 948 380 Q 888 338, 840 312 Q 768 278, 695 296 Q 600 326, 495 346 Q 375 366, 255 346 Q 145 326, 30 298" stroke="#4F7078" stroke-width="0.9" stroke-dasharray="14 6" opacity="0.75" />
+            <path d="M 30 344 Q 155 374, 275 394 Q 405 414, 535 394 Q 655 374, 748 345 Q 838 320, 912 374 Q 1015 448, 1165 540" stroke="#4F7078" stroke-width="0.9" stroke-dasharray="10 5" opacity="0.75" />
+            <!-- Detailed Engraved Island Shoreline & Concentric Ripples -->
+            <path d="M 655 295 Q 690 262, 735 276 Q 748 294, 712 310 Q 670 316, 655 295 Z" stroke="#5C4428" stroke-width="1.6" />
+            <path d="M 647 296 Q 690 255, 742 272 Q 757 296, 715 317 Q 666 323, 647 296 Z" stroke="#4F7078" stroke-width="0.9" stroke-dasharray="4 3" />
+            <!-- Engraved Falls Crest Ledge Hatching -->
+            <path d="M 852 278 L 916 346 M 846 286 L 908 352" stroke="#5C4428" stroke-width="1.3" stroke-dasharray="3 3" />
+          </g>
+
+          <!-- Gorge Cliff Escarpment Hachure Ticks -->
+          <path
+            d="M 55 215 Q 230 198, 415 236 Q 580 260, 755 225 Q 895 206, 985 272 M 65 362 Q 210 398, 390 442 Q 560 502, 750 518 Q 930 542, 1018 448"
+            fill="none"
+            stroke="#8A6E4B"
+            stroke-width="6"
+            stroke-dasharray="1.5 6"
+            opacity="0.58"
+          />
+
+          <!-- Cleared East-Rim Survey Meadow -->
+          <ellipse cx="585" cy="185" rx="135" ry="48" fill="#EFE4C4" opacity="0.85" stroke="#8C6D46" stroke-width="1.4" stroke-dasharray="6 4" />
+
+          <!-- Detailed Small Cartographic Tree Clusters & Stippled Hills (populating outer parchment) -->
+          <g fill="#949B74" stroke="#5C5338" stroke-width="1" opacity="0.82">
+            <!-- North/East Cartographic Groves -->
+            <circle cx="72" cy="72" r="10" /><circle cx="86" cy="68" r="12" /><circle cx="98" cy="76" r="9" /><circle cx="78" cy="84" r="10" />
+            <circle cx="168" cy="64" r="11" /><circle cx="182" cy="60" r="13" /><circle cx="196" cy="68" r="10" /><circle cx="176" cy="76" r="10" />
+            <circle cx="272" cy="82" r="10" /><circle cx="286" cy="76" r="12" /><circle cx="298" cy="84" r="9" /><circle cx="280" cy="94" r="10" />
+            <circle cx="375" cy="66" r="11" /><circle cx="390" cy="62" r="12" /><circle cx="402" cy="72" r="9" />
+            <circle cx="535" cy="68" r="10" /><circle cx="548" cy="62" r="12" /><circle cx="562" cy="70" r="10" /><circle cx="545" cy="79" r="9" />
+            <circle cx="672" cy="72" r="11" /><circle cx="686" cy="66" r="12" /><circle cx="700" cy="75" r="10" />
+            <circle cx="792" cy="76" r="10" /><circle cx="806" cy="70" r="13" /><circle cx="820" cy="78" r="10" /><circle cx="802" cy="88" r="9" />
+            <circle cx="912" cy="68" r="12" /><circle cx="928" cy="64" r="13" /><circle cx="942" cy="74" r="10" />
+            <circle cx="1045" cy="86" r="12" /><circle cx="1062" cy="80" r="14" /><circle cx="1076" cy="90" r="11" /><circle cx="1058" cy="100" r="10" />
+            <circle cx="1118" cy="172" r="11" /><circle cx="1132" cy="166" r="13" /><circle cx="1144" cy="178" r="10" />
+            <circle cx="1105" cy="285" r="11" /><circle cx="1120" cy="278" r="13" /><circle cx="1132" cy="290" r="10" />
+            <!-- West & South Cartographic Groves -->
+            <circle cx="82" cy="162" r="10" /><circle cx="96" cy="156" r="12" /><circle cx="108" cy="166" r="9" />
+            <circle cx="212" cy="152" r="10" /><circle cx="226" cy="146" r="12" /><circle cx="238" cy="156" r="9" />
+            <circle cx="75" cy="455" r="11" /><circle cx="90" cy="448" r="13" /><circle cx="104" cy="458" r="10" />
+            <circle cx="192" cy="512" r="11" /><circle cx="206" cy="506" r="13" /><circle cx="220" cy="516" r="10" /><circle cx="204" cy="526" r="9" />
+            <circle cx="318" cy="558" r="12" /><circle cx="334" cy="552" r="14" /><circle cx="348" cy="562" r="10" />
+            <circle cx="242" cy="635" r="11" /><circle cx="258" cy="628" r="13" /><circle cx="272" cy="638" r="10" />
+            <circle cx="412" cy="625" r="12" /><circle cx="428" cy="618" r="13" /><circle cx="440" cy="628" r="10" />
+            <circle cx="565" cy="635" r="11" /><circle cx="580" cy="628" r="13" /><circle cx="594" cy="638" r="10" />
+            <circle cx="725" cy="642" r="12" /><circle cx="740" cy="636" r="13" /><circle cx="754" cy="645" r="10" />
+            <circle cx="875" cy="635" r="11" /><circle cx="890" cy="628" r="13" /><circle cx="904" cy="638" r="10" />
+            <circle cx="1032" cy="625" r="12" /><circle cx="1048" cy="618" r="14" /><circle cx="1062" cy="628" r="11" />
+          </g>
+
+          <!-- Cartographic Engraved Hill Arcs -->
+          <g fill="none" stroke="#8C734B" stroke-width="1.2" opacity="0.65">
+            <path d="M 115 118 Q 138 102, 162 118" /><path d="M 320 112 Q 345 96, 370 112" />
+            <path d="M 600 108 Q 625 92, 650 108" /><path d="M 965 128 Q 992 110, 1020 128" />
+            <path d="M 132 548 Q 158 530, 184 548" /><path d="M 480 582 Q 508 564, 536 582" />
+            <path d="M 795 595 Q 822 578, 848 595" /><path d="M 945 588 Q 972 572, 998 588" />
+          </g>
+
+          <!-- Bold Red-Ochre 1788 Phelps & Gorham Tract Boundary Line -->
+          <line x1="455" y1="36" x2="455" y2="684" stroke="#9A3412" stroke-width="3.2" stroke-dasharray="12 6" />
+          <rect x="464" y="138" width="240" height="24" rx="4" fill="#FAF2DF" stroke="#9A3412" stroke-width="1.4" opacity="0.96" />
+          <text x="474" y="154" font-family="Oswald, sans-serif" font-size="11.5" font-weight="600" fill="#7C2D12" letter-spacing="0.8">
+            1788 PHELPS &amp; GORHAM TRACT BOUNDARY
+          </text>
+
+          <!-- Early Timber Wing-Dam & Upper Cataract Diversion Flume -->
+          <path d="M 915 412 L 965 458 L 935 496 L 895 456" fill="none" stroke="#78350F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M 920 416 L 960 456" stroke="#D97706" stroke-width="2" stroke-dasharray="4 3" />
+          <rect x="894" y="502" width="166" height="20" rx="3" fill="#FAF2DF" stroke="#78350F" stroke-width="1" opacity="0.92" />
+          <text x="902" y="516" font-family="Oswald, sans-serif" font-size="11" font-weight="600" fill="#78350F">
+            TIMBER WING-DAM DIVERSION
+          </text>
+        </g>
+
+        <!-- ==================== ERA 3: 1800s (FLOUR CITY — BLUEPRINT OUTLINED STREET PLAT) ==================== -->
+        <g id="era-1800s" class="era-overlay" opacity="0">
+          <!-- Blueprint Drafting Grid -->
+          <rect x="0" y="0" width="1200" height="720" fill="url(#blueprintGrid)" />
+
+          <!-- Dense 19th-Century Blueprint Outlined City Blocks & Lot Subdivisions -->
+          <g class="street-only" fill="#23476E" fill-opacity="0.65" stroke="#8BC1F0" stroke-width="1.1">
+            <!-- North / East Rim Urban Grid Blocks -->
+            <rect x="24" y="18" width="110" height="50" /><rect x="150" y="18" width="118" height="50" />
+            <rect x="284" y="18" width="120" height="50" /><rect x="420" y="18" width="112" height="50" />
+            <rect x="548" y="18" width="128" height="50" /><rect x="692" y="18" width="120" height="50" />
+            <rect x="828" y="18" width="132" height="50" /><rect x="976" y="18" width="108" height="50" />
+            <rect x="1100" y="18" width="84" height="50" />
+
+            <rect x="24" y="82" width="110" height="46" /><rect x="150" y="82" width="118" height="46" />
+            <rect x="284" y="82" width="120" height="46" /><rect x="420" y="82" width="112" height="46" />
+            <rect x="548" y="82" width="128" height="46" /><rect x="692" y="82" width="120" height="46" />
+            <rect x="828" y="82" width="132" height="46" /><rect x="976" y="82" width="108" height="46" />
+            <rect x="1100" y="82" width="84" height="46" />
+
+            <!-- East Rim Upper Blocks -->
+            <rect x="1035" y="156" width="145" height="62" /><rect x="1065" y="232" width="115" height="68" />
+            <rect x="1075" y="314" width="105" height="72" />
+
+            <!-- South / West Rim Dense Urban Grid Blocks -->
+            <rect x="24" y="582" width="116" height="52" /><rect x="156" y="582" width="124" height="52" />
+            <rect x="296" y="586" width="122" height="52" /><rect x="434" y="592" width="118" height="52" />
+            <rect x="568" y="596" width="126" height="50" /><rect x="710" y="600" width="124" height="50" />
+            <rect x="850" y="604" width="126" height="48" /><rect x="992" y="606" width="108" height="48" />
+            <rect x="1116" y="608" width="68" height="48" />
+
+            <rect x="24" y="648" width="116" height="54" /><rect x="156" y="648" width="124" height="54" />
+            <rect x="296" y="652" width="122" height="52" /><rect x="434" y="656" width="118" height="50" />
+            <rect x="568" y="660" width="126" height="48" /><rect x="710" y="662" width="124" height="46" />
+            <rect x="850" y="664" width="126" height="46" /><rect x="992" y="666" width="108" height="44" />
+            <rect x="1116" y="668" width="68" height="42" />
+          </g>
+
+          <!-- Blueprint Crisp Outlined Street Network (Major + Dense Cross-Streets) -->
+          <g fill="none" stroke-linecap="round">
+            <!-- Major Corridors (Double-line blueprint look) -->
+            <path class="road-major" d="M 10 140 L 1190 140" stroke="#CFE7FF" stroke-width="10" />
+            <path d="M 10 140 L 1190 140" stroke="#1D3B5C" stroke-width="6.5" />
+            <path class="road-major" d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#CFE7FF" stroke-width="10" />
+            <path d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#1D3B5C" stroke-width="6.5" />
+            <!-- Secondary Longitudinal Avenues -->
+            <path class="road-minor" d="M 10 75 L 1190 75" stroke="#9AC8F2" stroke-width="5.5" />
+            <path class="road-minor" d="M 10 642 L 1190 658" stroke="#9AC8F2" stroke-width="5.5" />
+            <path class="road-minor" d="M 595 530 L 1045 548" stroke="#B7D9F8" stroke-width="5" />
+            <path class="road-minor" d="M 190 512 L 545 535" stroke="#9AC8F2" stroke-width="4.5" />
+            <!-- Dense North & South Cross-Streets -->
+            <g stroke="#9AC8F2" stroke-width="4.5">
+              <line x1="142" y1="8" x2="142" y2="140" /><line x1="276" y1="8" x2="276" y2="140" />
+              <line x1="412" y1="8" x2="412" y2="140" /><line x1="540" y1="8" x2="540" y2="140" />
+              <line x1="684" y1="8" x2="684" y2="140" /><line x1="820" y1="8" x2="820" y2="140" />
+              <line x1="968" y1="8" x2="968" y2="140" /><line x1="1092" y1="8" x2="1092" y2="140" />
+              <line x1="148" y1="572" x2="148" y2="712" /><line x1="288" y1="576" x2="288" y2="712" />
+              <line x1="426" y1="580" x2="426" y2="712" /><line x1="560" y1="584" x2="560" y2="712" />
+              <line x1="702" y1="588" x2="702" y2="712" /><line x1="842" y1="592" x2="842" y2="712" />
+              <line x1="984" y1="594" x2="984" y2="712" /><line x1="1108" y1="596" x2="1108" y2="712" />
+              <line x1="1028" y1="140" x2="1065" y2="395" />
+            </g>
+          </g>
+
+          <!-- Blasted Limestone Brown's Race Water Channel (1815) & Tailrace Spillways -->
+          <path d="M 960 495 Q 860 490, 760 475 L 650 470" fill="none" stroke="#67E8F9" stroke-width="6.5" stroke-linecap="round" />
+          <path d="M 810 482 L 795 405 M 760 475 L 748 405 M 715 472 L 705 405" fill="none" stroke="#A5F3FC" stroke-width="2.5" stroke-dasharray="4 4" />
+
+          <!-- Flour Mill Row Blueprint Footprints -->
+          <g fill="#2C5D8A" stroke="#E0F2FE" stroke-width="1.6">
+            <rect x="775" y="458" width="38" height="22" rx="1" />
+            <rect x="820" y="462" width="42" height="22" rx="1" />
+            <rect x="725" y="455" width="34" height="22" rx="1" />
+            <rect x="665" y="498" width="32" height="24" rx="1" />
+          </g>
+
+          <!-- ONLY ONE BRIDGE: Wrought-Iron Platt Street Bridge (1891 — Vehicle Bridge) at x=760 -->
+          <g id="bridge-platt-1891">
+            <rect x="748" y="180" width="24" height="8" rx="1.5" fill="#E0F2FE" />
+            <rect x="748" y="506" width="24" height="8" rx="1.5" fill="#E0F2FE" />
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#374151" stroke-width="19" stroke-linecap="butt" />
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#525D57" stroke-width="14.5" stroke-linecap="butt" />
+            <line x1="754.5" y1="187" x2="754.5" y2="508" stroke="#E5E7EB" stroke-width="1" opacity="0.85" />
+            <line x1="765.5" y1="187" x2="765.5" y2="508" stroke="#E5E7EB" stroke-width="1" opacity="0.85" />
+            <line x1="760" y1="189" x2="760" y2="506" stroke="#FACC15" stroke-width="1.8" stroke-dasharray="8 7" />
+          </g>
+
+          <!-- 1800s Blueprint Labels -->
+          <g font-family="Oswald, sans-serif" font-weight="600" letter-spacing="1.4">
+            <text class="street-label" x="625" y="131" fill="#E0F2FE" font-size="12.5">ST. PAUL STREET</text>
+            <text class="street-label" x="285" y="68" fill="#BAE6FD" font-size="11">GORHAM ST</text>
+            <text class="street-label" x="845" y="68" fill="#BAE6FD" font-size="11">WARD ST / HAND ST</text>
+            <text class="street-label" x="665" y="618" fill="#E0F2FE" font-size="12.5">STATE STREET</text>
+            <text class="street-label" x="315" y="635" fill="#BAE6FD" font-size="11">LAKE AVENUE</text>
+            <text class="street-label" x="920" y="534" fill="#E0F2FE" font-size="11.5">MILL ST / FALLS ST</text>
+            <text x="775" y="448" fill="#67E8F9" font-size="11.5">1815 BROWN'S RACEWAY</text>
+            <text x="776" y="236" fill="#E0F2FE" font-size="11" transform="rotate(90 776 236)">PLATT ST BRIDGE (1891 • VEHICLE)</text>
+          </g>
+        </g>
+
+        <!-- ==================== ERA 4: 1900s (HYDROELECTRIC & HEAVY INDUSTRY — TEXTURED INDUSTRIAL GRID) ==================== -->
+        <g id="era-1900s" class="era-overlay" opacity="0">
+          <!-- Industrial Drafting Grain Overlay -->
+          <rect x="0" y="0" width="1200" height="720" fill="url(#industrialGrain)" />
+
+          <!-- Heavy Industrial Brownfield River Flats with Cross-Hatch Texture -->
+          <ellipse cx="385" cy="255" rx="135" ry="60" fill="url(#industrialHatch)" stroke="#5C554E" stroke-width="1.5" />
+          <ellipse cx="565" cy="495" rx="125" ry="48" fill="url(#industrialHatch)" stroke="#5C554E" stroke-width="1.5" />
+
+          <!-- Dense 20th-Century Urban Blocks & Industrial Factory Yards -->
+          <g class="street-only" fill="#BEB9AE" stroke="#7A756C" stroke-width="1.2">
+            <!-- North/East Rim Blocks -->
+            <rect x="24" y="18" width="110" height="50" rx="2" /><rect x="150" y="18" width="118" height="50" rx="2" />
+            <rect x="284" y="18" width="120" height="50" rx="2" /><rect x="420" y="18" width="112" height="50" rx="2" />
+            <rect x="548" y="18" width="128" height="50" rx="2" /><rect x="692" y="18" width="120" height="50" rx="2" />
+            <rect x="828" y="18" width="132" height="50" rx="2" /><rect x="976" y="18" width="108" height="50" rx="2" />
+            <rect x="1100" y="18" width="84" height="50" rx="2" />
+
+            <rect x="24" y="82" width="110" height="46" rx="2" /><rect x="150" y="82" width="118" height="46" rx="2" />
+            <rect x="284" y="82" width="120" height="46" rx="2" /><rect x="420" y="82" width="112" height="46" rx="2" />
+            <rect x="548" y="82" width="128" height="46" rx="2" /><rect x="692" y="82" width="120" height="46" rx="2" />
+            <rect x="828" y="82" width="132" height="46" rx="2" /><rect x="976" y="82" width="108" height="46" rx="2" />
+            <rect x="1100" y="82" width="84" height="46" rx="2" />
+
+            <rect x="1035" y="156" width="145" height="62" rx="2" /><rect x="1065" y="232" width="115" height="68" rx="2" />
+            <rect x="1075" y="314" width="105" height="72" rx="2" />
+
+            <!-- South/West Rim Blocks -->
+            <rect x="24" y="582" width="116" height="52" rx="2" /><rect x="156" y="582" width="124" height="52" rx="2" />
+            <rect x="296" y="586" width="122" height="52" rx="2" /><rect x="434" y="592" width="118" height="52" rx="2" />
+            <rect x="568" y="596" width="126" height="50" rx="2" /><rect x="710" y="600" width="124" height="50" rx="2" />
+            <rect x="850" y="604" width="126" height="48" rx="2" /><rect x="992" y="606" width="108" height="48" rx="2" />
+            <rect x="1116" y="608" width="68" height="48" rx="2" />
+
+            <rect x="24" y="648" width="116" height="54" rx="2" /><rect x="156" y="648" width="124" height="54" rx="2" />
+            <rect x="296" y="652" width="122" height="52" rx="2" /><rect x="434" y="656" width="118" height="50" rx="2" />
+            <rect x="568" y="660" width="126" height="48" rx="2" /><rect x="710" y="662" width="124" height="46" rx="2" />
+            <rect x="850" y="664" width="126" height="46" rx="2" /><rect x="992" y="666" width="108" height="44" rx="2" />
+            <rect x="1116" y="668" width="68" height="42" rx="2" />
+          </g>
+
+          <!-- Cross-Hatched Factory & Warehouse Overlays inside Rim Blocks -->
+          <g class="street-only" fill="url(#industrialHatch)" stroke="#524D46" stroke-width="1">
+            <rect x="36" y="88" width="84" height="32" /><rect x="296" y="88" width="96" height="32" />
+            <rect x="560" y="26" width="104" height="34" /><rect x="840" y="88" width="108" height="32" />
+            <rect x="168" y="592" width="98" height="34" /><rect x="446" y="600" width="94" height="36" />
+            <rect x="722" y="608" width="100" height="34" /><rect x="1046" y="166" width="120" height="42" />
+          </g>
+
+          <!-- Full 20th-Century Street Grid (Matching & Expanding 1800s Density) -->
+          <g fill="none" stroke-linecap="round">
+            <path class="road-major" d="M 10 140 L 1190 140" stroke="#EFECE6" stroke-width="10" />
+            <path class="road-major" d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#EFECE6" stroke-width="10" />
+            <path class="road-minor" d="M 10 75 L 1190 75" stroke="#E2DFD7" stroke-width="6" />
+            <path class="road-minor" d="M 10 642 L 1190 658" stroke="#E2DFD7" stroke-width="6" />
+            <path class="road-minor" d="M 595 530 L 1045 548" stroke="#E7E4DC" stroke-width="6" />
+            <path class="road-minor" d="M 190 512 L 545 535" stroke="#E2DFD7" stroke-width="5" />
+            <!-- Dense Cross-Streets -->
+            <g stroke="#E2DFD7" stroke-width="5">
+              <line x1="142" y1="8" x2="142" y2="140" /><line x1="276" y1="8" x2="276" y2="140" />
+              <line x1="412" y1="8" x2="412" y2="140" /><line x1="540" y1="8" x2="540" y2="140" />
+              <line x1="684" y1="8" x2="684" y2="140" /><line x1="820" y1="8" x2="820" y2="140" />
+              <line x1="968" y1="8" x2="968" y2="140" /><line x1="1092" y1="8" x2="1092" y2="140" />
+              <line x1="148" y1="572" x2="148" y2="712" /><line x1="288" y1="576" x2="288" y2="712" />
+              <line x1="426" y1="580" x2="426" y2="712" /><line x1="560" y1="584" x2="560" y2="712" />
+              <line x1="702" y1="588" x2="702" y2="712" /><line x1="842" y1="592" x2="842" y2="712" />
+              <line x1="984" y1="594" x2="984" y2="712" /><line x1="1108" y1="596" x2="1108" y2="712" />
+              <line x1="1028" y1="140" x2="1065" y2="395" />
+            </g>
+          </g>
+
+          <!-- Industrial Rail Spur Sidings into Hojack Bridge & Gorge Yards -->
+          <g fill="none" stroke="#3D3833" stroke-width="3" stroke-dasharray="6 4">
+            <path d="M 10 112 Q 120 112, 185 152" />
+            <path d="M 185 550 Q 120 595, 10 618" />
+            <path d="M 185 215 Q 250 220, 295 225" />
+          </g>
+
+          <!-- Industrial Complex Footprints -->
+          <!-- East Bank Coal Gasification & B+L Glass Site -->
+          <g fill="#5C554E" stroke="#2B2623" stroke-width="1.8">
+            <rect x="285" y="205" width="84" height="44" rx="2" />
+            <circle cx="395" cy="228" r="18" />
+            <circle cx="432" cy="234" r="14" />
+          </g>
+          <!-- RG&E Beebee Station & Station 2 Powerhouse -->
+          <g fill="#5C554E" stroke="#2B2623" stroke-width="1.8">
+            <rect x="575" y="465" width="76" height="36" rx="2" />
+            <rect x="660" y="470" width="44" height="28" rx="2" />
+          </g>
+          <!-- Municipal Incinerator & Smokestack -->
+          <g fill="#5C554E" stroke="#2B2623" stroke-width="1.8">
+            <rect x="435" y="498" width="56" height="34" rx="2" />
+            <circle cx="498" cy="515" r="9" fill="#3D3833" stroke="#E5E7EB" stroke-width="1.5" />
+          </g>
+
+          <!-- ALL THREE BRIDGES -->
+          <!-- 1. 1905 Running Track RR Swing Bridge (x=185 — Freight Rail Bridge) -->
+          <g id="bridge-rr-1900s">
+            <line x1="185" y1="145" x2="185" y2="570" stroke="#2B2623" stroke-width="13" stroke-linecap="butt" />
+            <line x1="185" y1="145" x2="185" y2="570" stroke="#785A40" stroke-width="9.5" stroke-dasharray="2.5 5.5" />
+            <line x1="182" y1="145" x2="182" y2="570" stroke="#CBD5E1" stroke-width="1.4" />
+            <line x1="188" y1="145" x2="188" y2="570" stroke="#CBD5E1" stroke-width="1.4" />
+          </g>
+          <!-- 2. Central Bausch St. Bridge (x=520 — Multi-Lane Vehicle Bridge) -->
+          <g id="bridge-bausch-1900s">
+            <rect x="508" y="137" width="24" height="7" rx="1.5" fill="#374151" />
+            <rect x="508" y="576" width="24" height="7" rx="1.5" fill="#374151" />
+            <line x1="520" y1="140" x2="520" y2="580" stroke="#374151" stroke-width="21" stroke-linecap="butt" />
+            <line x1="520" y1="140" x2="520" y2="580" stroke="#525D57" stroke-width="16" stroke-linecap="butt" />
+            <line x1="514" y1="142" x2="514" y2="578" stroke="#E5E7EB" stroke-width="1.1" opacity="0.8" />
+            <line x1="526" y1="142" x2="526" y2="578" stroke="#E5E7EB" stroke-width="1.1" opacity="0.8" />
+            <line x1="520" y1="145" x2="520" y2="575" stroke="#FACC15" stroke-width="1.8" stroke-dasharray="9 7" />
+          </g>
+          <!-- 3. Platt Street Bridge (x=760 — Vehicle Bridge) -->
+          <g id="bridge-platt-1900s">
+            <rect x="748" y="180" width="24" height="8" rx="1.5" fill="#374151" />
+            <rect x="748" y="506" width="24" height="8" rx="1.5" fill="#374151" />
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#374151" stroke-width="19" stroke-linecap="butt" />
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#525D57" stroke-width="14.5" stroke-linecap="butt" />
+            <line x1="754.5" y1="187" x2="754.5" y2="508" stroke="#E5E7EB" stroke-width="1" opacity="0.75" />
+            <line x1="765.5" y1="187" x2="765.5" y2="508" stroke="#E5E7EB" stroke-width="1" opacity="0.75" />
+            <line x1="760" y1="189" x2="760" y2="506" stroke="#FACC15" stroke-width="1.8" stroke-dasharray="8 7" />
+          </g>
+
+          <!-- 1900s Labels -->
+          <g font-family="Oswald, sans-serif" font-weight="600" letter-spacing="1.2">
+            <text class="street-label" x="310" y="131" fill="#3B3731" font-size="13">ST. PAUL STREET</text>
+            <text class="street-label" x="350" y="556" fill="#3B3731" font-size="12">CLIFF ST</text>
+            <text class="street-label" x="670" y="618" fill="#3B3731" font-size="13">STATE STREET</text>
+            <text class="street-label" x="537" y="232" fill="#3B3731" font-size="11" transform="rotate(90 537 232)">BAUSCH ST BRIDGE (VEHICLE)</text>
+            <text x="198" y="215" fill="#2B2623" font-size="11" transform="rotate(90 198 215)">1905 RUNNING TRACK RR BRIDGE</text>
+          </g>
+        </g>
+
+        <!-- ==================== ERA 5: PRESENT (MODERN PARK MAP — BRIGHT GREENS & DETAILED STREETS) ==================== -->
+        <g id="era-present" class="era-overlay" opacity="0">
+          <!-- Modern Urban Context Blocks & Crisp Building Footprints -->
+          <g class="street-only" fill="#E1E8E4" stroke="#CFD9D4" stroke-width="1">
+            <!-- North/East Rim Blocks -->
+            <rect x="24" y="18" width="110" height="50" rx="4" /><rect x="150" y="18" width="118" height="50" rx="4" />
+            <rect x="284" y="18" width="120" height="50" rx="4" /><rect x="420" y="18" width="112" height="50" rx="4" />
+            <rect x="548" y="18" width="128" height="50" rx="4" /><rect x="692" y="18" width="120" height="50" rx="4" />
+            <rect x="828" y="18" width="132" height="50" rx="4" /><rect x="976" y="18" width="108" height="50" rx="4" />
+            <rect x="1100" y="18" width="84" height="50" rx="4" />
+
+            <rect x="24" y="82" width="110" height="46" rx="4" /><rect x="150" y="82" width="118" height="46" rx="4" />
+            <rect x="284" y="82" width="120" height="46" rx="4" /><rect x="420" y="82" width="112" height="46" rx="4" />
+            <rect x="548" y="82" width="128" height="46" rx="4" /><rect x="692" y="82" width="120" height="46" rx="4" />
+            <rect x="828" y="82" width="132" height="46" rx="4" /><rect x="976" y="82" width="108" height="46" rx="4" />
+            <rect x="1100" y="82" width="84" height="46" rx="4" />
+
+            <rect x="1035" y="156" width="145" height="62" rx="4" /><rect x="1065" y="232" width="115" height="68" rx="4" />
+            <rect x="1075" y="314" width="105" height="72" rx="4" />
+
+            <!-- South/West Rim Blocks -->
+            <rect x="24" y="582" width="116" height="52" rx="4" /><rect x="156" y="582" width="124" height="52" rx="4" />
+            <rect x="296" y="586" width="122" height="52" rx="4" /><rect x="434" y="592" width="118" height="52" rx="4" />
+            <rect x="568" y="596" width="126" height="50" rx="4" /><rect x="710" y="600" width="124" height="50" rx="4" />
+            <rect x="850" y="604" width="126" height="48" rx="4" /><rect x="992" y="606" width="108" height="48" rx="4" />
+            <rect x="1116" y="608" width="68" height="48" rx="4" />
+
+            <rect x="24" y="648" width="116" height="54" rx="4" /><rect x="156" y="648" width="124" height="54" rx="4" />
+            <rect x="296" y="652" width="122" height="52" rx="4" /><rect x="434" y="656" width="118" height="50" rx="4" />
+            <rect x="568" y="660" width="126" height="48" rx="4" /><rect x="710" y="662" width="124" height="46" rx="4" />
+            <rect x="850" y="664" width="126" height="46" rx="4" /><rect x="992" y="666" width="108" height="44" rx="4" />
+            <rect x="1116" y="668" width="68" height="42" rx="4" />
+          </g>
+
+          <!-- Subtle Modern Architectural Building Footprints -->
+          <g class="street-only" fill="#CFD9D4">
+            <rect x="34" y="26" width="42" height="30" rx="2" /><rect x="84" y="26" width="38" height="32" rx="2" />
+            <rect x="162" y="88" width="52" height="32" rx="2" /><rect x="224" y="90" width="34" height="28" rx="2" />
+            <rect x="560" y="26" width="62" height="32" rx="2" /><rect x="706" y="88" width="92" height="32" rx="2" />
+            <rect x="842" y="26" width="76" height="32" rx="2" /><rect x="1048" y="168" width="118" height="38" rx="2" />
+            <rect x="170" y="592" width="88" height="32" rx="2" /><rect x="448" y="602" width="86" height="32" rx="2" />
+            <rect x="582" y="606" width="96" height="30" rx="2" /><rect x="864" y="612" width="94" height="30" rx="2" />
+          </g>
+
+          <!-- Detailed Modern Street Network (Cased Bright Roads) -->
+          <g fill="none" stroke-linecap="round">
+            <!-- Outer Road Casing -->
+            <path d="M 10 140 L 1190 140" stroke="#CBD5D0" stroke-width="13" />
+            <path d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#CBD5D0" stroke-width="13" />
+            <!-- Major Arterials -->
+            <path class="road-major" d="M 10 140 L 1190 140" stroke="#FFFFFF" stroke-width="10" />
+            <path class="road-major" d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#FFFFFF" stroke-width="10" />
+            <!-- Secondary & Cross-Streets -->
+            <path class="road-minor" d="M 10 75 L 1190 75" stroke="#FFFFFF" stroke-width="6.5" />
+            <path class="road-minor" d="M 10 642 L 1190 658" stroke="#FFFFFF" stroke-width="6.5" />
+            <path class="road-minor" d="M 595 530 L 1045 548" stroke="#FFFFFF" stroke-width="6" />
+            <path class="road-minor" d="M 190 512 L 545 535" stroke="#FFFFFF" stroke-width="5.5" />
+            <g class="road-minor" stroke="#FFFFFF" stroke-width="5.5">
+              <line x1="142" y1="8" x2="142" y2="140" /><line x1="276" y1="8" x2="276" y2="140" />
+              <line x1="412" y1="8" x2="412" y2="140" /><line x1="540" y1="8" x2="540" y2="140" />
+              <line x1="684" y1="8" x2="684" y2="140" /><line x1="820" y1="8" x2="820" y2="140" />
+              <line x1="968" y1="8" x2="968" y2="140" /><line x1="1092" y1="8" x2="1092" y2="140" />
+              <line x1="148" y1="572" x2="148" y2="712" /><line x1="288" y1="576" x2="288" y2="712" />
+              <line x1="426" y1="580" x2="426" y2="712" /><line x1="560" y1="584" x2="560" y2="712" />
+              <line x1="702" y1="588" x2="702" y2="712" /><line x1="842" y1="592" x2="842" y2="712" />
+              <line x1="984" y1="594" x2="984" y2="712" /><line x1="1108" y1="596" x2="1108" y2="712" />
+              <line x1="1028" y1="140" x2="1065" y2="395" />
+            </g>
+          </g>
+
+          <!-- Bright Modern Remediated Gorge Lawns, Meadows & Park Tree Accents -->
+          <ellipse class="park-lawn" cx="465" cy="275" rx="112" ry="54" fill="#B6F0B8" stroke="#34A853" stroke-width="1.8" stroke-dasharray="4 4" />
+          <ellipse class="park-lawn" cx="635" cy="475" rx="94" ry="42" fill="#B6F0B8" stroke="#34A853" stroke-width="1.8" stroke-dasharray="4 4" />
+          <g fill="#4EB868" opacity="0.55">
+            <circle cx="115" cy="215" r="22" /><circle cx="240" cy="210" r="18" /><circle cx="385" cy="195" r="20" />
+            <circle cx="645" cy="175" r="18" /><circle cx="965" cy="225" r="24" /><circle cx="1015" cy="340" r="22" />
+            <circle cx="120" cy="415" r="22" /><circle cx="265" cy="455" r="20" /><circle cx="385" cy="485" r="22" />
+            <circle cx="965" cy="520" r="20" />
+          </g>
+
+          <!-- High Falls Terrace & Heritage Walk (2026) Promenade -->
+          <rect x="820" y="172" width="122" height="44" rx="10" fill="#EDF2EF" stroke="#233F2B" stroke-width="2" />
+          <!-- Preserved Smokestack Relic -->
+          <circle cx="465" cy="515" r="8" fill="#7E9084" stroke="#233F2B" stroke-width="1.5" />
+          <!-- Accessible State Park Shared Trails (Solid) + Scramble Steps (Dashed Amber) -->
+          <path
+            d="M 875 195 Q 815 185, 760 190 L 760 475 Q 680 490, 520 485 L 520 205 Q 430 220, 330 230 Q 250 250, 185 340"
+            fill="none"
+            stroke="#1E8E3E"
+            stroke-width="4.5"
+            stroke-linecap="round"
+            opacity="0.92"
+          />
+          <path d="M 610 480 Q 540 510, 465 515" fill="none" stroke="#D97706" stroke-width="3.5" stroke-dasharray="6 5" />
+          <!-- Island Bridge Spur (Pedestrian-Only Boardwalk) -->
+          <g id="bridge-island-present">
+            <path d="M 760 285 L 695 285" fill="none" stroke="#233F2B" stroke-width="11" stroke-linecap="round" />
+            <path d="M 760 285 L 695 285" fill="none" stroke="#EFE7D6" stroke-width="7" stroke-linecap="round" />
+            <path d="M 757 285 L 698 285" fill="none" stroke="#C8B99B" stroke-width="6.5" stroke-dasharray="2 5" />
+          </g>
+          <!-- Modern Bridges -->
+          <!-- 1. Running Track Bridge (Pedestrian / Shared-Use Trail Bridge) -->
+          <g id="bridge-running-present">
+            <line x1="185" y1="160" x2="185" y2="560" stroke="#233F2B" stroke-width="12" stroke-linecap="round" />
+            <line x1="185" y1="160" x2="185" y2="560" stroke="#EFE7D6" stroke-width="7.5" stroke-linecap="round" />
+            <line x1="185" y1="164" x2="185" y2="556" stroke="#C8B99B" stroke-width="7" stroke-dasharray="2 6" />
+          </g>
+          <!-- 2. Bausch St. Bridge (Multi-Lane Vehicle Bridge) -->
+          <g id="bridge-bausch-present">
+            <rect x="508" y="137" width="24" height="7" rx="1.5" fill="#374151" />
+            <rect x="508" y="576" width="24" height="7" rx="1.5" fill="#374151" />
+            <line x1="520" y1="140" x2="520" y2="580" stroke="#374151" stroke-width="21" stroke-linecap="butt" />
+            <line x1="520" y1="140" x2="520" y2="580" stroke="#525D57" stroke-width="16" stroke-linecap="butt" />
+            <line x1="514" y1="142" x2="514" y2="578" stroke="#E5E7EB" stroke-width="1.1" opacity="0.85" />
+            <line x1="526" y1="142" x2="526" y2="578" stroke="#E5E7EB" stroke-width="1.1" opacity="0.85" />
+            <line x1="520" y1="145" x2="520" y2="575" stroke="#FACC15" stroke-width="1.8" stroke-dasharray="9 7" />
+          </g>
+          <!-- 3. Rehabilitated Pont de Rennes (Pedestrian-Only Promenade Bridge) -->
+          <g id="bridge-pont-present">
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#233F2B" stroke-width="14" stroke-linecap="round" />
+            <line x1="760" y1="185" x2="760" y2="510" stroke="#EFE7D6" stroke-width="9" stroke-linecap="round" />
+            <line x1="760" y1="189" x2="760" y2="506" stroke="#C8B99B" stroke-width="8.5" stroke-dasharray="2 6" />
+            <!-- Warm Promenade Lighting Accents along Railings -->
+            <line x1="754" y1="194" x2="754" y2="502" stroke="#FACE00" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 18" />
+            <line x1="766" y1="194" x2="766" y2="502" stroke="#FACE00" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 18" />
+          </g>
+          <!-- Present Labels -->
+          <g font-family="Oswald, sans-serif" font-weight="600" letter-spacing="1.4">
+            <text class="street-label" x="310" y="131" fill="#374C3F" font-size="13">ST. PAUL STREET</text>
+            <text class="street-label" x="350" y="556" fill="#374C3F" font-size="12">CLIFF ST</text>
+            <text class="street-label" x="670" y="618" fill="#374C3F" font-size="13">STATE STREET</text>
+            <text class="street-label" x="920" y="532" fill="#374C3F" font-size="12">MILL ST</text>
+            <text class="street-label" x="537" y="232" fill="#374C3F" font-size="11" transform="rotate(90 537 232)">BAUSCH ST BRIDGE (VEHICLE)</text>
+            <text class="street-label" x="774" y="218" fill="#233F2B" font-size="11" transform="rotate(90 774 218)">PONT DE RENNES (PEDESTRIAN)</text>
+            <text class="street-label" x="198" y="220" fill="#233F2B" font-size="10.5" transform="rotate(90 198 220)">RUNNING TRACK (PEDESTRIAN)</text>
+          </g>
+        </g>
+
+        <!-- PERMANENT STARTING STAR MARKER: High Falls Terrace (Kiosk) at (875, 195) -->
+        <g id="kiosk-home-marker" transform="translate(875, 195)" class="poi-pin" filter="url(#pinDropShadow)">
+          <g class="pin-inner">
+            <circle cx="0" cy="0" r="24" fill="#FACE00" class="kiosk-pulse-ring" />
+            <circle cx="0" cy="0" r="15" fill="#233F2B" stroke="#FFFFFF" stroke-width="3" />
+            <path d="M 0 -8 L 2.4 -2.5 L 8.4 -2 L 3.8 1.8 L 5.2 7.6 L 0 4.4 L -5.2 7.6 L -3.8 1.8 L -8.4 -2 L -2.4 -2.5 Z" fill="#FACE00" />
+            <g transform="translate(0, -28)">
+              <rect x="-98" y="-13" width="196" height="26" rx="13" fill="#233F2B" stroke="#FACE00" stroke-width="2" />
+              <text x="0" y="4" text-anchor="middle" fill="#FFFFFF" font-family="Inter, sans-serif" font-size="11.5" font-weight="700">
+                ★ High Falls Terrace (Kiosk)
+              </text>
+            </g>
+          </g>
+        </g>
+
+        <!-- DYNAMIC ERA POI PINS LAYER -->
+        <g id="main-map-pins"></g>
+      </svg>
+
+      <!-- RIGHT-SIDE POI DETAILED VIEW DRAWER -->
+      <aside
+        id="poi-drawer"
+        class="hidden absolute top-3 right-3 bottom-3 w-[360px] max-w-[calc(100%-24px)] bg-white rounded-2xl shadow-2xl border border-sage/60 z-20 flex-col overflow-hidden"
+      >
+        <!-- Drawer Header -->
+        <div class="bg-forest text-white px-4 py-3 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2">
+            <span id="poi-drawer-era" class="bg-accentYellow text-charcoal font-display font-bold text-xs px-2.5 py-0.5 rounded uppercase tracking-wider">
+              1600s
+            </span>
+            <span id="poi-drawer-zone" class="text-xs font-medium text-mist uppercase tracking-wider">
+              Zone 1
+            </span>
+          </div>
+          <button
+            id="btn-poi-close"
+            type="button"
+            class="text-xs font-semibold text-mist hover:text-accentYellow transition flex items-center gap-1"
+          >
+            ✕ Close
+          </button>
+        </div>
+
+        <!-- Drawer Scrollable Body -->
+        <div class="p-4 overflow-y-auto kiosk-scroll flex-1 space-y-3">
+          <div>
+            <h3 id="poi-drawer-title" class="font-display font-bold text-xl text-forest leading-tight">
+              POI Title
+            </h3>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+              <span id="poi-drawer-access-badge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                ✓ Step-Free Accessible
+              </span>
+            </div>
+            <!-- Co-Located Overlook Notice Pill -->
+            <div
+              id="poi-drawer-shared-pill"
+              class="hidden mt-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-accentYellow/25 text-forest border border-accentYellow leading-snug"
+            >
+              Shares overlook with another era — both can be added as consecutive stops.
+            </div>
+          </div>
+
+          <!-- Location & Historical Photo Carousel Card -->
+          <div class="rounded-xl overflow-hidden border border-sage/40 bg-forestDark shadow-xs">
+            <div id="poi-carousel-stage" class="relative w-full h-44 bg-forestDark overflow-hidden select-none">
+              <img
+                id="poi-carousel-img"
+                src=""
+                alt="Location view"
+                class="w-full h-full object-cover transition-opacity duration-300"
+              />
+              <!-- Subtle top/bottom gradient for legible overlays -->
+              <div class="pointer-events-none absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-black/60 to-transparent"></div>
+              <div class="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/55 to-transparent"></div>
+
+              <!-- Top-Left Current / Archival Date Badge -->
+              <span
+                id="poi-carousel-date"
+                class="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full font-display font-bold text-[11px] uppercase tracking-wider shadow bg-accentYellow text-charcoal"
+              >
+                Current
+              </span>
+
+              <!-- Top-Right Slide Counter -->
+              <span
+                id="poi-carousel-counter"
+                class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/65 text-white font-display font-semibold text-[11px] tracking-wider"
+              >
+                1 / 3
+              </span>
+
+              <!-- Left / Right Carousel Navigation Buttons -->
+              <button
+                id="btn-carousel-prev"
+                type="button"
+                aria-label="Previous photo"
+                class="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-forest/85 hover:bg-forest text-white border border-white/30 shadow-md flex items-center justify-center text-lg font-bold transition"
+              >
+                ‹
+              </button>
+              <button
+                id="btn-carousel-next"
+                type="button"
+                aria-label="Next photo"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-forest/85 hover:bg-forest text-white border border-white/30 shadow-md flex items-center justify-center text-lg font-bold transition"
+              >
+                ›
+              </button>
+
+              <!-- Bottom Pagination Dots -->
+              <div
+                id="poi-carousel-dots"
+                class="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5"
+              ></div>
+            </div>
+
+            <!-- Caption & Archive Credit Bar -->
+            <div class="px-3 py-2 bg-mist/90 border-t border-sage/30 flex flex-col gap-0.5">
+              <div id="poi-carousel-caption" class="text-[11px] font-semibold text-forest leading-snug">
+                Location photo caption
+              </div>
+              <div id="poi-carousel-credit" class="text-[10px] text-forest/70">
+                Source / Archive
+              </div>
+            </div>
+          </div>
+
+          <!-- Historical Significance -->
+          <div>
+            <h4 class="font-display font-bold text-[11px] uppercase tracking-wider text-sage mb-1">
+              Historical Significance
+            </h4>
+            <p id="poi-drawer-significance" class="text-xs sm:text-sm text-charcoal/90 leading-relaxed">
+              Significance description.
+            </p>
+          </div>
+
+          <!-- OLIN & Access Metadata -->
+          <div class="space-y-2 bg-mistLight p-3 rounded-xl border border-sage/30">
+            <div>
+              <div class="font-display font-bold text-[10px] uppercase tracking-wider text-sage">
+                OLIN Plan Reference
+              </div>
+              <div id="poi-drawer-olin" class="text-xs font-medium text-forest mt-0.5">
+                Location ref
+              </div>
+            </div>
+            <div class="pt-1.5 border-t border-sage/20">
+              <div class="font-display font-bold text-[10px] uppercase tracking-wider text-sage">
+                Park Access &amp; Visibility
+              </div>
+              <div id="poi-drawer-access" class="text-xs font-medium text-forest mt-0.5">
+                Access details
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Drawer Footer Actions -->
+        <div class="bg-mist px-4 py-3 border-t border-sage/40 flex items-center justify-between gap-2 shrink-0">
+          <button
+            id="btn-poi-toggle-route"
+            type="button"
+            class="px-4 py-2 rounded-xl font-display font-bold text-xs sm:text-sm uppercase tracking-wide shadow transition bg-accentYellow text-charcoal hover:bg-yellow-300"
+          >
+            + Add to Route
+          </button>
+          <button
+            id="btn-poi-view-route"
+            type="button"
+            class="hidden text-xs font-bold text-forest hover:underline"
+          >
+            View Saved Route →
+          </button>
+        </div>
+      </aside>
+    </main>
+
+    <!-- BANDS 3–5: BOTTOM TIMELINE & INFORMATION DOCK (30%) -->
+    <div id="bottom-dock" class="h-[30%] shrink-0 min-h-0 flex flex-col overflow-hidden z-10">
+
+      <!-- BAND 3: ERA OVERVIEW STRIP (~38% of bottom dock) -->
+      <section class="flex-[38] min-h-0 bg-mist px-4 sm:px-6 py-2 flex items-center gap-4 sm:gap-5 border-t border-sage/40">
+        <div class="shrink-0 flex items-center gap-2">
+          <span id="era-badge" class="bg-forest text-accentYellow font-display font-bold text-lg sm:text-2xl md:text-3xl px-4 sm:px-5 py-2 rounded-lg tracking-wider uppercase shadow-2xs">
+            1600s
+          </span>
+        </div>
+        <div class="min-w-0 flex-1 flex flex-col justify-center">
+          <h2 id="era-title" class="font-display font-bold text-lg sm:text-2xl md:text-3xl text-forest leading-tight truncate">
+            Seneca Territory &amp; Gorge Ecology
+          </h2>
+          <p id="era-summary" class="text-sm sm:text-base md:text-lg text-forest/90 line-clamp-2 leading-snug mt-0.5">
+            Pre-industrial Haudenosaunee stewardship, seasonal river crossings, and the natural 96-foot waterfall cascade.
+          </p>
+        </div>
+      </section>
+
+      <!-- BAND 4: DOCKED ROUTE SUMMARY BAR (~26% of bottom dock) -->
+      <section class="flex-[26] min-h-0 bg-forest text-white px-4 sm:px-6 flex items-center justify-between gap-3 border-t border-forestDark">
+        <div id="route-summary-text" class="text-xs sm:text-sm md:text-base font-medium text-mist truncate">
+          My Route: 0 Stops Selected
+        </div>
+        <button
+          id="btn-open-itinerary"
+          type="button"
+          class="shrink-0 bg-accentYellow hover:bg-yellow-300 text-charcoal font-display font-bold text-xs sm:text-sm md:text-base tracking-wide uppercase px-4 sm:px-5 py-1.5 sm:py-2 rounded-lg shadow transition"
+        >
+          Plan a Route →
+        </button>
+      </section>
+
+      <!-- BAND 5: BOTTOM TIMELINE SCRUBBER (~36% of bottom dock) -->
+      <footer class="flex-[36] min-h-0 bg-white px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3 border-t border-sage">
+        <button
+          id="btn-era-prev"
+          type="button"
+          aria-label="Previous Era"
+          class="w-10 sm:w-12 h-full max-h-[60px] shrink-0 rounded-lg bg-mist hover:bg-sage/30 text-forest font-bold text-xl flex items-center justify-center transition"
+        >
+          ‹
+        </button>
+
+        <div id="timeline-buttons" class="flex-1 grid grid-cols-5 gap-1.5 sm:gap-3 h-full max-h-[60px]">
+          <!-- Era buttons rendered via JS -->
+        </div>
+
+        <button
+          id="btn-era-next"
+          type="button"
+          aria-label="Next Era"
+          class="w-10 sm:w-12 h-full max-h-[60px] shrink-0 rounded-lg bg-mist hover:bg-sage/30 text-forest font-bold text-xl flex items-center justify-center transition"
+        >
+          ›
+        </button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ==================== IDLE / CALL-TO-ACTION ATTRACT OVERLAY ==================== -->
+  <div
+    id="idle-overlay"
+    role="button"
+    tabindex="0"
+    aria-label="Tap to start exploring this era"
+    class="fixed inset-0 z-[45] flex flex-col items-center justify-between px-6 py-8 sm:py-10 cursor-pointer select-none"
+  >
+    <!-- Top Prominent Kiosk Eyebrow -->
+    <div class="text-center">
+      <div class="inline-flex items-center gap-3 px-6 py-2.5 rounded-full bg-forest/90 border-2 border-sage/60 backdrop-blur-xs shadow-xl">
+        <span class="w-3 h-3 rounded-full bg-accentYellow shrink-0"></span>
+        <span class="font-display font-bold text-base sm:text-xl md:text-2xl tracking-[0.18em] uppercase text-white">
+          HIGH FALLS STATE PARK &bull; TIME EXPLORER
+        </span>
+      </div>
+    </div>
+
+    <!-- Center Call-to-Action Focal Block -->
+    <div class="flex flex-col items-center text-center max-w-3xl px-4">
+      <div class="font-display font-semibold text-3xl sm:text-5xl md:text-6xl uppercase tracking-[0.22em] text-white drop-shadow-md">
+        Explore
+      </div>
+      <div
+        id="idle-era-decade"
+        class="font-display font-bold text-6xl sm:text-8xl md:text-9xl uppercase tracking-wide text-accentYellow leading-none mt-1 drop-shadow-[0_6px_18px_rgba(0,0,0,0.55)]"
+      >
+        1600s
+      </div>
+      <p
+        id="idle-era-subtitle"
+        class="mt-4 text-xl sm:text-2xl md:text-3xl font-semibold text-mist max-w-2xl leading-snug drop-shadow"
+      >
+        Seneca Territory &amp; Gorge Ecology
+      </p>
+
+      <!-- Pulsing Touch Prompt Pill -->
+      <div class="idle-touch-pill mt-8 inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-forest/90 border-2 border-accentYellow text-white shadow-xl">
+        <svg viewBox="0 0 24 24" class="w-5 h-5 text-accentYellow shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" />
+          <path d="M12 5a7 7 0 0 1 7 7" />
+          <path d="M12 19a7 7 0 0 1 -7 -7" />
+          <path d="M12 2a10 10 0 0 1 10 10" />
+          <path d="M12 22a10 10 0 0 1 -10 -10" />
+        </svg>
+        <span class="font-display font-semibold text-sm sm:text-base uppercase tracking-wider">
+          Tap to start in this era
+        </span>
+      </div>
+    </div>
+
+    <!-- Bottom 5-Era Progress Indicator Bars -->
+    <div id="idle-progress-dots" class="flex items-center gap-3.5 sm:gap-5">
+      <!-- Populated dynamically via JS -->
+    </div>
+  </div>
+
+  <!-- ==================== TRAIL ITINERARY OVERLAY ==================== -->
+  <div id="itinerary-overlay" class="fixed inset-0 z-30 hidden flex-col bg-mist w-screen h-screen overflow-hidden">
+    <!-- Top Bar (10% to match main kiosk nav) -->
+    <header class="h-[10%] shrink-0 bg-forest text-white px-4 sm:px-6 flex items-center justify-between border-b border-forestDark">
+      <div class="flex items-center gap-3">
+        <span class="bg-accentYellow text-charcoal font-display font-bold text-xs sm:text-sm md:text-base px-2.5 sm:px-3 py-1 rounded uppercase tracking-wider">
+          HIGH FALLS
+        </span>
+        <h2 class="font-display font-semibold text-base sm:text-xl md:text-2xl tracking-wide">
+          High Falls State Park <span class="text-sage mx-1">|</span> <span class="text-mist">Trail Itinerary</span>
+        </h2>
+      </div>
+      <button
+        id="btn-close-itinerary"
+        type="button"
+        class="px-3.5 py-1.5 sm:py-2 rounded-lg bg-forestDark hover:bg-white/15 border border-sage/40 text-xs sm:text-sm font-semibold text-white transition"
+      >
+        ✕ Close
+      </button>
+    </header>
+
+    <!-- Upper Route Preview Map Stage -->
+    <div class="relative flex-1 min-h-0 overflow-hidden bg-[#cfd8d3] border-b border-sage/50">
+      <!-- Active Route & Step-Free Badges (Top-Left) -->
+      <div class="absolute top-3 left-3 z-10 flex items-center gap-2">
+        <span id="itin-map-badge" class="bg-forest text-white font-display font-bold text-xs sm:text-sm px-3 py-1 rounded-lg shadow uppercase tracking-wider">
+          Custom Route Preview
+        </span>
+        <span id="itin-stepfree-badge" class="hidden bg-accentYellow text-charcoal font-display font-bold text-xs sm:text-sm px-3 py-1 rounded-lg shadow uppercase tracking-wider">
+          STEP-FREE ACTIVE
+        </span>
+      </div>
+
+      <!-- Compact Route Direction Legend Pill (Bottom-Left) -->
+      <div class="absolute bottom-3 left-3 z-10 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-md border border-sage/40 flex items-center gap-3 text-[11px] font-semibold text-forest">
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block w-5 h-1.5 rounded bg-accentYellow border border-forest"></span>
+          <span>Outbound / Loop ➤</span>
+        </span>
+        <span id="legend-return-item" class="flex items-center gap-1.5 opacity-45 transition-opacity">
+          <span class="inline-block w-5 h-1.5 rounded border-t-2 border-dashed border-teal-600"></span>
+          <span class="text-teal-800">Return Leg ◄</span>
+        </span>
+      </div>
+
+      <!-- STATIC UNIFIED ITINERARY SVG MAP (viewBox 1200 x 720) -->
+      <svg
+        id="itinerary-map"
+        viewBox="0 0 1200 720"
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="Trail Itinerary Route Preview Map"
+      >
+        <defs>
+          <filter id="itinPinShadow" x="-30%" y="-30%" width="160%" height="180%">
+            <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.3" />
+          </filter>
+        </defs>
+
+        <!-- Clean Present-Style Modern Base Map (Streamlined for Route Clarity) -->
+        <rect x="0" y="0" width="1200" height="720" fill="#EFF4F1" />
+
+        <!-- Subtle Urban Context Blocks filling outer space -->
+        <g fill="#E2EAE5" stroke="#D2DDD7" stroke-width="1">
+          <rect x="24" y="18" width="110" height="50" rx="4" /><rect x="150" y="18" width="118" height="50" rx="4" />
+          <rect x="284" y="18" width="120" height="50" rx="4" /><rect x="420" y="18" width="112" height="50" rx="4" />
+          <rect x="548" y="18" width="128" height="50" rx="4" /><rect x="692" y="18" width="120" height="50" rx="4" />
+          <rect x="828" y="18" width="132" height="50" rx="4" /><rect x="976" y="18" width="108" height="50" rx="4" />
+          <rect x="1100" y="18" width="84" height="50" rx="4" />
+          <rect x="24" y="82" width="110" height="46" rx="4" /><rect x="150" y="82" width="118" height="46" rx="4" />
+          <rect x="284" y="82" width="120" height="46" rx="4" /><rect x="420" y="82" width="112" height="46" rx="4" />
+          <rect x="548" y="82" width="128" height="46" rx="4" /><rect x="692" y="82" width="120" height="46" rx="4" />
+          <rect x="828" y="82" width="132" height="46" rx="4" /><rect x="976" y="82" width="108" height="46" rx="4" />
+          <rect x="1100" y="82" width="84" height="46" rx="4" />
+          <rect x="1035" y="156" width="145" height="62" rx="4" /><rect x="1065" y="232" width="115" height="68" rx="4" />
+          <rect x="1075" y="314" width="105" height="72" rx="4" />
+          <rect x="24" y="582" width="116" height="52" rx="4" /><rect x="156" y="582" width="124" height="52" rx="4" />
+          <rect x="296" y="586" width="122" height="52" rx="4" /><rect x="434" y="592" width="118" height="52" rx="4" />
+          <rect x="568" y="596" width="126" height="50" rx="4" /><rect x="710" y="600" width="124" height="50" rx="4" />
+          <rect x="850" y="604" width="126" height="48" rx="4" /><rect x="992" y="606" width="108" height="48" rx="4" />
+          <rect x="1116" y="608" width="68" height="48" rx="4" />
+          <rect x="24" y="648" width="116" height="54" rx="4" /><rect x="156" y="648" width="124" height="54" rx="4" />
+          <rect x="296" y="652" width="122" height="52" rx="4" /><rect x="434" y="656" width="118" height="50" rx="4" />
+          <rect x="568" y="660" width="126" height="48" rx="4" /><rect x="710" y="662" width="124" height="46" rx="4" />
+          <rect x="850" y="664" width="126" height="46" rx="4" /><rect x="992" y="666" width="108" height="44" rx="4" />
+          <rect x="1116" y="668" width="68" height="42" rx="4" />
+        </g>
+
+        <!-- Detailed Modern Street Network (Softened for Route Focus) -->
+        <g fill="none" stroke-linecap="round">
+          <path d="M 10 140 L 1190 140" stroke="#FFFFFF" stroke-width="10" />
+          <path d="M 10 568 Q 340 574, 580 584 L 1190 598" stroke="#FFFFFF" stroke-width="10" />
+          <path d="M 10 75 L 1190 75" stroke="#FFFFFF" stroke-width="6" />
+          <path d="M 10 642 L 1190 658" stroke="#FFFFFF" stroke-width="6" />
+          <path d="M 595 530 L 1045 548" stroke="#FFFFFF" stroke-width="5.5" />
+          <path d="M 190 512 L 545 535" stroke="#FFFFFF" stroke-width="5" />
+          <g stroke="#FFFFFF" stroke-width="5">
+            <line x1="142" y1="8" x2="142" y2="140" /><line x1="276" y1="8" x2="276" y2="140" />
+            <line x1="412" y1="8" x2="412" y2="140" /><line x1="540" y1="8" x2="540" y2="140" />
+            <line x1="684" y1="8" x2="684" y2="140" /><line x1="820" y1="8" x2="820" y2="140" />
+            <line x1="968" y1="8" x2="968" y2="140" /><line x1="1092" y1="8" x2="1092" y2="140" />
+            <line x1="148" y1="572" x2="148" y2="712" /><line x1="288" y1="576" x2="288" y2="712" />
+            <line x1="426" y1="580" x2="426" y2="712" /><line x1="560" y1="584" x2="560" y2="712" />
+            <line x1="702" y1="588" x2="702" y2="712" /><line x1="842" y1="592" x2="842" y2="712" />
+            <line x1="984" y1="594" x2="984" y2="712" /><line x1="1108" y1="596" x2="1108" y2="712" />
+            <line x1="1028" y1="140" x2="1065" y2="395" />
+          </g>
+        </g>
+
+        <!-- Bright Modern Gorge Park Footprint -->
+        <path
+          d="M 40 175 Q 210 145, 390 165 Q 560 180, 720 145 Q 880 130, 1020 180 L 1065 320 Q 1085 460, 1020 560 Q 880 615, 700 595 Q 520 575, 360 515 Q 180 465, 40 410 Z"
+          fill="#B6E6BA"
+        />
+        <path
+          d="M 40 220 Q 230 200, 415 240 Q 580 265, 755 230 Q 895 210, 985 275 L 1015 440 Q 930 535, 750 510 Q 560 495, 390 435 Q 200 390, 40 355 Z"
+          fill="#96D69E"
+          opacity="0.72"
+        />
+
+        <!-- Genesee River Channel & Lower Basin Island -->
+        <path
+          d="M 1180 495 Q 1060 435, 955 365 Q 895 325, 845 300 Q 770 265, 695 285 Q 600 315, 495 335 Q 375 355, 255 335 Q 145 315, 20 285 L 20 355 Q 155 385, 275 405 Q 405 425, 535 405 Q 655 385, 750 355 Q 840 330, 915 385 Q 1020 460, 1180 555 Z"
+          fill="#6FC2E6"
+        />
+        <path
+          d="M 655 295 Q 690 262, 735 276 Q 748 294, 712 310 Q 670 316, 655 295 Z"
+          fill="#A9DFAD"
+          stroke="#5FA66B"
+          stroke-width="1.8"
+        />
+        <!-- High Falls Cascade Crest -->
+        <path d="M 858 282 Q 885 312, 912 342" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" opacity="0.92" />
+
+        <!-- Subtle Street Labels for Spatial Orientation -->
+        <g font-family="Oswald, sans-serif" font-weight="600" letter-spacing="1.2" fill="#5B7063" opacity="0.75">
+          <text x="310" y="131" font-size="11.5">ST. PAUL STREET</text>
+          <text x="670" y="616" font-size="11.5">STATE STREET</text>
+        </g>
+
+        <!-- Bridges Base (Styled by Vehicle vs. Pedestrian-Only) -->
+        <!-- Running Track Bridge (Pedestrian) -->
+        <g opacity="0.88">
+          <line x1="185" y1="160" x2="185" y2="560" stroke="#233F2B" stroke-width="11" stroke-linecap="round" />
+          <line x1="185" y1="160" x2="185" y2="560" stroke="#EFE7D6" stroke-width="7" stroke-linecap="round" />
+          <line x1="185" y1="164" x2="185" y2="556" stroke="#C8B99B" stroke-width="6.5" stroke-dasharray="2 6" />
+        </g>
+        <!-- Bausch St. Bridge (Vehicle) -->
+        <g opacity="0.88">
+          <line x1="520" y1="140" x2="520" y2="580" stroke="#374151" stroke-width="19" stroke-linecap="butt" />
+          <line x1="520" y1="140" x2="520" y2="580" stroke="#525D57" stroke-width="14.5" stroke-linecap="butt" />
+          <line x1="520" y1="145" x2="520" y2="575" stroke="#E5E7EB" stroke-width="1.5" stroke-dasharray="8 7" />
+        </g>
+        <!-- Pont de Rennes (Pedestrian) -->
+        <g opacity="0.88">
+          <line x1="760" y1="185" x2="760" y2="510" stroke="#233F2B" stroke-width="13" stroke-linecap="round" />
+          <line x1="760" y1="185" x2="760" y2="510" stroke="#EFE7D6" stroke-width="8.5" stroke-linecap="round" />
+          <line x1="760" y1="189" x2="760" y2="506" stroke="#C8B99B" stroke-width="8" stroke-dasharray="2 6" />
+        </g>
+
+        <!-- 6 MODULAR OUTBOUND / LOOP TRAIL SEGMENTS (A - F) -->
+        <g id="route-segments-casing" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path id="seg-A-casing" d="M 875 195 Q 815 185, 760 190 L 760 475" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+          <path id="seg-B-casing" d="M 760 280 L 695 280" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+          <path id="seg-C-casing" d="M 760 475 L 805 505 L 915 490 M 760 475 L 680 520 L 610 480" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+          <path id="seg-D-casing" d="M 610 480 Q 540 510, 465 515 L 520 515" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+          <path id="seg-E-casing" d="M 520 515 L 520 205 L 585 185 Q 675 180, 760 190" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+          <path id="seg-F-casing" d="M 520 515 Q 350 530, 185 480 L 185 340 Q 240 245, 330 230 L 455 215 L 480 285 L 520 205" stroke="#233F2B" stroke-width="12" opacity="0.12" />
+        </g>
+
+        <g id="route-segments-fill" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <!-- Segment A: Terrace & Pont de Rennes Bridge -->
+          <path id="seg-A" d="M 875 195 Q 815 185, 760 190 L 760 475" stroke="#FACE00" stroke-width="7" opacity="0.18" />
+          <!-- Segment B: Island Spur (Outbound) -->
+          <path id="seg-B" d="M 760 280 L 695 280" stroke="#FACE00" stroke-width="7" opacity="0.18" />
+          <!-- Segment C: West Rim (Portage, Diversion, Brown's Race, Water Works, RG&E) -->
+          <path id="seg-C" d="M 760 475 L 805 505 L 915 490 M 760 475 L 680 520 L 610 480" stroke="#FACE00" stroke-width="7" opacity="0.18" />
+          <!-- Segment D: West Gorge Floor / Scramble Steps (Incinerator) -->
+          <path id="seg-D" d="M 610 480 Q 540 510, 465 515 L 520 515" stroke="#F59E0B" stroke-width="7" stroke-dasharray="10 6" opacity="0.18" />
+          <!-- Segment E: Central Crossing (Bausch Bridge & East Rim Survey) -->
+          <path id="seg-E" d="M 520 515 L 520 205 L 585 185 Q 675 180, 760 190" stroke="#FACE00" stroke-width="7" opacity="0.18" />
+          <!-- Segment F: East Gorge & North Loop (Running Track, Coal Gas, Boundary, Lawns) -->
+          <path id="seg-F" d="M 520 515 Q 350 530, 185 480 L 185 340 Q 240 245, 330 230 L 455 215 L 480 285 L 520 205" stroke="#FACE00" stroke-width="7" opacity="0.18" />
+        </g>
+
+        <!-- PARALLEL OFFSET RETURN LEGS (Visible when doubling back) -->
+        <g id="route-return-legs" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <!-- Island Spur Return Leg (offset +10px south) -->
+          <path id="ret-B" d="M 695 292 L 760 292" stroke="#0D9488" stroke-width="5.5" stroke-dasharray="7 5" opacity="0" />
+          <!-- Zones 1-3 Out-and-Back Return Leg (offset +12px east of Pont de Rennes back to Kiosk) -->
+          <path id="ret-A" d="M 774 475 L 774 202 Q 825 198, 875 208" stroke="#0D9488" stroke-width="5.5" stroke-dasharray="7 5" opacity="0" />
+        </g>
+
+        <!-- DYNAMICALLY COMPUTED DIRECTIONAL CHEVRON ARROWS LAYER -->
+        <g id="itinerary-route-arrows"></g>
+
+        <!-- Start/Finish Terrace Kiosk Marker -->
+        <g transform="translate(875, 195)" filter="url(#itinPinShadow)">
+          <circle cx="0" cy="0" r="14" fill="#233F2B" stroke="#FACE00" stroke-width="3" />
+          <path d="M 0 -7 L 2.1 -2.2 L 7.4 -1.8 L 3.3 1.5 L 4.6 6.6 L 0 3.8 L -4.6 6.6 L -3.3 1.5 L -7.4 -1.8 L -2.1 -2.2 Z" fill="#FACE00" />
+          <rect x="-66" y="-36" width="132" height="20" rx="10" fill="#233F2B" />
+          <text x="0" y="-22" text-anchor="middle" fill="#FFFFFF" font-family="Oswald, sans-serif" font-size="10.5" font-weight="600">
+            START / FINISH: KIOSK
+          </text>
+        </g>
+
+        <!-- Dynamic Numbered Stop Pins Layer (supports combined pills like '2–3') -->
+        <g id="itinerary-map-pins"></g>
+      </svg>
+    </div>
+
+    <!-- Lower Two-Column Management & Handoff Panel -->
+    <div class="shrink-0 bg-mist px-4 sm:px-6 py-3.5 grid grid-cols-1 lg:grid-cols-12 gap-4 max-h-[46vh] overflow-hidden">
+
+      <!-- Left Column (7 cols): Saved Spots / Curated Smart Loops -->
+      <div class="lg:col-span-7 flex flex-col min-h-0">
+        <!-- Segmented Tab Switcher -->
+        <div class="flex items-center gap-2 mb-2.5 shrink-0">
+          <button
+            id="tab-saved"
+            type="button"
+            class="px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-forest text-white transition"
+          >
+            Your Saved Spots (<span id="tab-saved-count">0</span>)
+          </button>
+          <button
+            id="tab-loops"
+            type="button"
+            class="px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-white text-forest border border-sage/40 hover:bg-mistLight transition"
+          >
+            Curated Smart Loops
+          </button>
+        </div>
+
+        <!-- Tab 1: Scrollable Saved Spots List -->
+        <div id="panel-saved" class="kiosk-scroll overflow-y-auto max-h-[210px] pr-1 space-y-2">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Tab 2: Curated Smart Loops (3 Cards) -->
+        <div id="panel-loops" class="hidden grid-cols-1 sm:grid-cols-3 gap-2.5 overflow-y-auto max-h-[210px] pr-1">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Right Column (5 cols): Route Filters + Inline QR/NFC Handoff -->
+      <div class="lg:col-span-5 flex flex-col justify-between gap-2.5 min-h-0">
+        <!-- Route Filters -->
+        <div class="bg-white/90 rounded-xl p-3 border border-sage/40">
+          <div class="font-display font-bold text-xs uppercase tracking-wider text-forest mb-1.5">
+            Route Filters
+          </div>
+          <div class="flex flex-wrap items-center gap-4">
+            <label class="flex items-center gap-2 text-xs sm:text-sm font-medium text-forest cursor-pointer">
+              <input id="filter-accessible" type="checkbox" checked class="w-4 h-4 accent-forest rounded" />
+              <span>Accessible Paths</span>
+            </label>
+            <label class="flex items-center gap-2 text-xs sm:text-sm font-semibold text-forest cursor-pointer">
+              <input id="filter-stepfree" type="checkbox" class="w-4 h-4 accent-forest rounded" />
+              <span>Step-Free Only</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Inline Mobile Handoff Card -->
+        <div class="bg-white rounded-xl p-3 border border-sage/50 shadow-xs flex items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="font-display font-bold text-sm sm:text-base text-forest leading-tight">
+              Bring your map with you
+            </div>
+            <p class="text-[11px] sm:text-xs text-forest/80 mt-0.5 leading-snug">
+              Scan with camera or tap phone NFC tag to open the Companion Web App with your route pre-loaded.
+            </p>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-mist text-forest font-display font-bold text-[10px] uppercase tracking-wider">
+                ((•)) NFC Tap Ready
+              </span>
+              <button
+                id="btn-open-mobile"
+                type="button"
+                class="text-xs font-bold text-forest underline hover:text-forestDark"
+              >
+                Preview Mobile Companion →
+              </button>
+            </div>
+          </div>
+          <!-- Generated Crisp SVG QR Code (clickable to launch simulator) -->
+          <button
+            id="qr-code-box"
+            type="button"
+            title="Preview Mobile Companion"
+            class="w-20 h-20 sm:w-24 sm:h-24 shrink-0 bg-white p-1.5 rounded-lg border-2 border-forest flex items-center justify-center hover:scale-105 transition"
+          >
+            <!-- SVG QR rendered via JS -->
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Sticky Footer -->
+    <footer class="h-[46px] shrink-0 bg-forest text-white px-4 sm:px-6 flex items-center justify-between text-xs sm:text-sm font-semibold">
+      <div id="itin-footer-totals">
+        Total Distance: 0.0 Miles &nbsp;|&nbsp; Est. Time: 0 Mins &nbsp;|&nbsp; 0 Stops
+      </div>
+      <div id="itin-footer-zones" class="hidden sm:block text-mist text-xs font-normal">
+        Select stops or a Smart Loop to preview active zones
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== MOBILE COMPANION SIMULATOR MODAL ==================== -->
+  <div id="mobile-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+    <div class="w-full max-w-[380px] bg-[#111914] rounded-[36px] p-3 shadow-2xl border-4 border-sage/50">
+      <div class="bg-mistLight rounded-[26px] overflow-hidden flex flex-col h-[640px] max-h-[86vh]">
+        <!-- Phone Status / App Bar -->
+        <div class="bg-forest text-white px-4 py-3 flex items-center justify-between shrink-0">
+          <div class="min-w-0">
+            <div class="font-display font-bold text-xs text-accentYellow uppercase tracking-wider">
+              HFSP Mobile Companion
+            </div>
+            <div id="mobile-route-name" class="text-xs text-mist truncate max-w-[210px]">
+              Your Custom Walk
+            </div>
+          </div>
+          <button
+            id="btn-close-mobile"
+            type="button"
+            class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold"
+          >
+            Return to Kiosk
+          </button>
+        </div>
+
+        <!-- Checkpoint Stepper & Mini Progress Bar -->
+        <div class="bg-forestDark text-white px-4 py-2 shrink-0">
+          <div class="flex items-center justify-between text-[11px] mb-1.5">
+            <span id="mobile-progress-label" class="font-semibold">Stop 1 of 1</span>
+            <span class="text-accentYellow font-semibold">● GPS Active</span>
+          </div>
+          <div class="w-full h-1.5 bg-white/20 rounded-full overflow-hidden">
+            <div id="mobile-progress-bar" class="h-full bg-accentYellow transition-all duration-300" style="width: 20%;"></div>
+          </div>
+        </div>
+
+        <!-- Scrollable Active Checkpoint Content -->
+        <div class="p-3.5 flex-1 overflow-y-auto kiosk-scroll space-y-3">
+          <!-- Consecutive Co-Located Overlook Banner -->
+          <div
+            id="mobile-colocated-banner"
+            class="hidden bg-accentYellow text-charcoal rounded-xl px-3 py-2 border-2 border-forest shadow-xs text-xs font-bold leading-snug"
+          >
+            📍 Same Overlook — 0 Min Walk • Viewing Next Era Lens
+          </div>
+
+          <!-- Active Stop Card -->
+          <div class="bg-white rounded-xl p-3.5 border border-sage/40 shadow-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span id="mobile-cp-era" class="px-2 py-0.5 rounded bg-forest text-accentYellow text-[10px] font-display font-bold uppercase tracking-wider">
+                1600s • Zone 1
+              </span>
+              <span id="mobile-cp-access" class="text-[11px] font-semibold text-forest/75">
+                ✓ Step-Free
+              </span>
+            </div>
+            <h4 id="mobile-cp-title" class="font-display font-bold text-lg text-forest leading-tight mt-1.5">
+              High Falls Terrace
+            </h4>
+            <p id="mobile-cp-desc" class="text-xs text-charcoal/85 mt-1.5 leading-relaxed">
+              Checkpoint story details.
+            </p>
+          </div>
+
+          <!-- Interactive AR Time Lens Toggle Card -->
+          <div class="rounded-xl overflow-hidden border border-forest bg-forest text-white">
+            <div class="px-3 py-2 bg-forestDark flex items-center justify-between">
+              <span class="font-display font-bold text-[11px] uppercase tracking-wider text-accentYellow">
+                AR Time Lens
+              </span>
+              <button
+                id="btn-mobile-ar-toggle"
+                type="button"
+                class="px-2.5 py-0.5 rounded-full bg-accentYellow text-charcoal font-display font-bold text-[10px] uppercase tracking-wider"
+              >
+                Activate View
+              </button>
+            </div>
+            <div id="mobile-ar-view" class="p-3 bg-gradient-to-br from-[#233F2B] via-[#32523D] to-[#1D4E66] text-xs space-y-1.5">
+              <div id="mobile-ar-status" class="text-mist leading-snug">
+                Tap <strong>Activate View</strong> to overlay this era's historical architecture and OLIN vantage alignment.
+              </div>
+              <div id="mobile-ar-vantage" class="hidden text-[11px] bg-black/30 rounded-lg p-2 border border-accentYellow/50 text-white">
+                OLIN Vantage details
+              </div>
+            </div>
+          </div>
+
+          <!-- Full Scrollable Checkpoint List -->
+          <div class="bg-white rounded-xl p-2.5 border border-sage/40">
+            <div class="font-display font-bold text-[10px] uppercase tracking-wider text-sage px-1 mb-1.5">
+              All Route Checkpoints
+            </div>
+            <div id="mobile-checkpoint-list" class="space-y-1">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Prev / Next Footer -->
+        <div class="p-3 bg-white border-t border-sage/30 flex items-center gap-2 shrink-0">
+          <button
+            id="btn-mobile-prev"
+            type="button"
+            class="px-3.5 py-2 rounded-xl bg-mist hover:bg-sage/30 text-forest font-display font-bold text-xs uppercase tracking-wide transition"
+          >
+            ← Prev
+          </button>
+          <button
+            id="btn-mobile-next"
+            type="button"
+            class="flex-1 py-2 rounded-xl bg-accentYellow hover:bg-yellow-300 text-charcoal font-display font-bold text-xs uppercase tracking-wide transition"
+          >
+            Next Stop →
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== HELP MODAL ==================== -->
+  <div id="help-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-sage/50 overflow-hidden">
+      <div class="bg-forest text-white px-5 py-3.5 flex items-center justify-between">
+        <h3 class="font-display font-bold text-lg uppercase tracking-wide">
+          How to Use Time Explorer
+        </h3>
+        <button id="btn-close-help" type="button" class="text-mist hover:text-accentYellow font-bold">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-sm text-forest">
+        <div class="flex gap-3">
+          <span class="w-6 h-6 rounded-full bg-accentYellow text-charcoal font-display font-bold text-xs flex items-center justify-center shrink-0">1</span>
+          <p><strong>Scrub Through Time:</strong> Tap any era along the bottom timeline (1600s to Present) to see how the gorge, bridges, and industry evolved.</p>
+        </div>
+        <div class="flex gap-3">
+          <span class="w-6 h-6 rounded-full bg-accentYellow text-charcoal font-display font-bold text-xs flex items-center justify-center shrink-0">2</span>
+          <p><strong>Tap Any Pin:</strong> Open historical stories and add stops to your route. Co-located landmarks across different eras can both be added as consecutive stops.</p>
+        </div>
+        <div class="flex gap-3">
+          <span class="w-6 h-6 rounded-full bg-accentYellow text-charcoal font-display font-bold text-xs flex items-center justify-center shrink-0">3</span>
+          <p><strong>Take It With You:</strong> Open <em>Plan a Route</em> to view directional arrows, toggle <em>Step-Free Only</em>, or preview the Mobile Companion.</p>
+        </div>
+      </div>
+      <div class="px-5 py-3 bg-mist border-t border-sage/40 flex justify-end">
+        <button id="btn-help-ok" type="button" class="px-4 py-1.5 rounded-lg bg-forest text-white font-display font-bold text-xs uppercase tracking-wider">
+          Got It
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION LOGIC ==================== -->
+  <script>
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    // 5 Historical Eras
+    const ERAS = [
+      {
+        id: '1600s',
+        label: '1600s',
+        title: 'Seneca Territory & Gorge Ecology',
+        summary: 'Pre-industrial Haudenosaunee stewardship, seasonal river crossings, and the natural 96-foot waterfall cascade.',
+        legend: 'Old-Growth Forest • Portage Footpath • No Bridges',
+      },
+      {
+        id: '1700s',
+        label: '1700s',
+        title: 'Early European Survey & First Water Rights',
+        summary: 'Revolutionary-era land grants, early military surveys, and the first experimental saw/grist mill cuts above the falls.',
+        legend: '1788 Tract Boundary • Wing-Dam Flume • No Bridges',
+      },
+      {
+        id: '1800s',
+        label: '1800s',
+        title: "Brown's Race, Flour Mills & Sam Patch",
+        summary: 'Rochester\'s boom as the "Flour City," the 1815 hand-blasted mill raceway, Sam Patch\'s 1829 jump, and the 1891 iron bridge.',
+        legend: "Brown's Race & Mills • 1 Bridge (1891 Platt St.)",
+      },
+      {
+        id: '1900s',
+        label: '1900s',
+        title: 'Hydroelectric Power, Gasification & Industry',
+        summary: 'Transition from waterwheels to RG&E electric turbines, coal gasification plants, the 1905 Hojack Swing Bridge, and municipal infrastructure.',
+        legend: '3 Bridges (incl. 1905 RR) • RG&E • Gasification Flats',
+      },
+      {
+        id: 'present',
+        label: 'Present',
+        title: 'High Falls State Park & Gorge Re-Wilding',
+        summary: 'Environmental remediation, the 2026 High Falls Terrace & Heritage Walk, and the OLIN State Park transformation.',
+        legend: 'Restored Lawns • Pont de Rennes & Island Bridge Spur',
+      },
+    ];
+
+    // All 17 Independent POIs (co-located pairs share locationGroup & x/y, but have independent IDs & consecutive routeOrder)
+    const POIS = [
+      // 1600s (3)
+      {
+        id: 'falls_crest',
+        era: '1600s',
+        title: 'High Falls Crest & Plunge Pool',
+        shortLabel: 'High Falls Crest',
+        locationGroup: 'falls_crest',
+        routeOrder: 2,
+        zone: 1,
+        stepFree: true,
+        x: 885,
+        y: 295,
+        olinRef: 'East rim directly adjacent to #26 Terrace Overlook',
+        access: 'Visible from Terrace (0 min from Kiosk)',
+        significance: 'Known to the Seneca Nation (Onödowa\'ga:) as Gah-sko-sa-go ("at the falls"); an unbridled 96-foot cataract carved through 400-million-year-old Medina sandstone and Lockport dolomite.',
+      },
+      {
+        id: 'basin_island',
+        era: '1600s',
+        title: 'Lower Basin Island & Fishing Grounds',
+        shortLabel: 'Lower Basin Island',
+        locationGroup: 'basin_island',
+        routeOrder: 5,
+        zone: 2,
+        stepFree: true,
+        x: 695,
+        y: 285,
+        olinRef: 'Mid-river island at #23 Island Bridge / #24 Island Overlook',
+        access: 'In Park (via Island Bridge south of Pont de Rennes)',
+        significance: 'Traditional Seneca seasonal fishing and gathering waters below the falls where salmon and sturgeon migrated upstream from Lake Ontario.',
+      },
+      {
+        id: 'portage_trail',
+        era: '1600s',
+        title: 'Gorge Rim Portage Trail',
+        shortLabel: 'Gorge Rim Portage Trail',
+        locationGroup: 'portage_trail',
+        routeOrder: 7,
+        zone: 3,
+        stepFree: true,
+        x: 805,
+        y: 505,
+        olinRef: 'West gorge bluff along #17 Beebee Station Walk',
+        access: 'In Park (step-free west rim path)',
+        significance: 'Part of the overland footpath used by the Seneca to portage canoes around Rochester\'s three waterfalls between the upper river and Lake Ontario.',
+      },
+
+      // 1700s (3)
+      {
+        id: 'east_survey',
+        era: '1700s',
+        title: 'East Gorge Rim Survey Vantage',
+        shortLabel: 'East Gorge Survey Vantage',
+        locationGroup: 'east_survey',
+        routeOrder: 16,
+        zone: 4,
+        stepFree: false,
+        x: 585,
+        y: 185,
+        olinRef: 'East cliff edge along #25 Train Trestle Walk',
+        access: 'Includes Scramble Steps (north of Terrace along east rim)',
+        significance: 'Matches the eastern vantage point recorded in 18th-century military and land surveys mapping the Genesee River falls prior to urban street grids.',
+      },
+      {
+        id: 'cataract_diversion',
+        era: '1700s',
+        title: 'Upper Cataract Diversion Point',
+        shortLabel: 'Upper Cataract Diversion',
+        locationGroup: 'cataract_diversion',
+        routeOrder: 8,
+        zone: 3,
+        stepFree: true,
+        x: 915,
+        y: 490,
+        olinRef: 'South tip of #22 Hydro Overlook looking toward the CSX Bridge',
+        access: 'Visible from Park (southern overlook, step-free)',
+        significance: 'Site of the earliest late-1700s wooden wing-dams built just above the falls crest to divert river current into primitive mill flumes.',
+      },
+      {
+        id: 'phelps_boundary',
+        era: '1700s',
+        title: 'Phelps & Gorham Tract Boundary Line',
+        shortLabel: 'Phelps & Gorham Boundary',
+        locationGroup: 'phelps_boundary',
+        routeOrder: 15,
+        zone: 4,
+        stepFree: true,
+        x: 455,
+        y: 215,
+        olinRef: 'East gorge plateau at #8 East Lawn / #10 Relic Garden',
+        access: 'In Park (central east gorge floor)',
+        significance: 'The Genesee River served as the eastern boundary of the 1788 Phelps and Gorham Purchase, dividing early post-Revolutionary land speculation tracts.',
+      },
+
+      // 1800s (4)
+      {
+        id: 'sam_patch',
+        era: '1800s',
+        title: "Sam Patch's 1829 Leap Platform",
+        shortLabel: 'Sam Patch 1829 Leap',
+        locationGroup: 'basin_island',
+        routeOrder: 6,
+        zone: 2,
+        stepFree: true,
+        x: 695,
+        y: 285,
+        olinRef: 'Center of #23 Island Bridge / base of #22 Hydro Overlook',
+        access: 'In Park (plunge pool basin, graded path)',
+        significance: 'On November 13, 1829, daredevil Sam Patch jumped 125 feet from a wooden scaffold at the crest of High Falls into the basin below and died in front of 8,000 spectators.',
+      },
+      {
+        id: 'browns_race',
+        era: '1800s',
+        title: "Brown's Race Tailrace & Flour Mill Row",
+        shortLabel: "Brown's Race & Flour Mills",
+        locationGroup: 'browns_race',
+        routeOrder: 9,
+        zone: 3,
+        stepFree: true,
+        x: 760,
+        y: 475,
+        olinRef: 'West gorge wall at #20 Tail Race & #17 Beebee Station Walk',
+        access: 'In Park (west rim & tailrace outlet, step-free)',
+        significance: 'Blasted out of limestone in 1815 (1,300 ft long), Brown\'s Race fed waterwheels for Whitney, Frankfort, and Boston Flour Mills before discharging back through the gorge wall.',
+      },
+      {
+        id: 'platt_bridge',
+        era: '1800s',
+        title: 'Platt Street Bridge (1891)',
+        shortLabel: 'Platt Street Bridge (1891)',
+        locationGroup: 'bridge_span',
+        routeOrder: 3,
+        zone: 2,
+        stepFree: true,
+        x: 760,
+        y: 340,
+        olinRef: 'Bridge span between #21 South Lawn and #25 Train Trestle Walk',
+        access: 'In Park (main pedestrian bridge, step-free)',
+        significance: 'Built in 1891 by the Rochester Bridge & Iron Works as a wrought-iron deck truss vehicular bridge 100 feet above the river (later renamed Pont de Rennes).',
+      },
+      {
+        id: 'water_works',
+        era: '1800s',
+        title: '1873 Rochester Water Works',
+        shortLabel: '1873 Water Works',
+        locationGroup: 'water_works',
+        routeOrder: 10,
+        zone: 3,
+        stepFree: true,
+        x: 680,
+        y: 520,
+        olinRef: 'West rim crest immediately adjacent to #20 Tail Race / Platt St.',
+        access: 'Visible from Park (west edge of Pont de Rennes, step-free)',
+        significance: 'Designed by J. Foster Warner in 1873 to pump high-pressure Holly firefighting water from the raceway to downtown Rochester.',
+      },
+
+      // 1900s (4)
+      {
+        id: 'rgbe_station',
+        era: '1900s',
+        title: 'RG&E Beebee Station & Station 2 Hydro',
+        shortLabel: 'RG&E Beebee & Station 2',
+        locationGroup: 'rgbe_station',
+        routeOrder: 11,
+        zone: 3,
+        stepFree: true,
+        x: 610,
+        y: 480,
+        olinRef: 'West cliff face along #17 Beebee Station Walk & #22 Hydro Overlook',
+        access: 'In Park / Visible (west gorge wall, step-free)',
+        significance: 'Harnessed the 96-foot drop of Brown\'s Race to spin hydroelectric turbines; later expanded into RG&E\'s massive coal-fired Beebee power plant.',
+      },
+      {
+        id: 'incinerator',
+        era: '1900s',
+        title: 'Municipal Incinerator & Smokestack',
+        shortLabel: 'Incinerator & Smokestack',
+        locationGroup: 'incinerator',
+        routeOrder: 12,
+        zone: 3,
+        stepFree: false,
+        x: 465,
+        y: 515,
+        olinRef: 'West gorge floor at #13 Smokestack & #14 Incinerator Plaza',
+        access: 'Includes Scramble Steps (west gorge floor north of Bausch St.)',
+        significance: 'Early-to-mid 20th-century city waste-to-energy incinerator complex; its brick smokestack and foundation wall remain preserved as industrial relics in the park.',
+      },
+      {
+        id: 'coal_gas',
+        era: '1900s',
+        title: 'East Bank Coal Gasification & B+L Glass Site',
+        shortLabel: 'Coal Gasification & Glass Site',
+        locationGroup: 'coal_gas',
+        routeOrder: 14,
+        zone: 4,
+        stepFree: true,
+        x: 330,
+        y: 230,
+        olinRef: 'East gorge floor at #10 Relic Garden & #5 Woodland Grove',
+        access: 'In Park (east river flats between Bausch St. & Running Track)',
+        significance: 'Site of 1920s RG&E coal gasification plants and Bausch & Lomb\'s riverside glassworks, which required massive environmental remediation prior to park construction.',
+      },
+      {
+        id: 'running_track',
+        era: '1900s',
+        title: 'Running Track Bridge (1905 Hojack Swing Bridge)',
+        shortLabel: 'Running Track Bridge (1905)',
+        locationGroup: 'running_track',
+        routeOrder: 13,
+        zone: 4,
+        stepFree: true,
+        x: 185,
+        y: 340,
+        olinRef: 'Northern park boundary at #1 Evergreen Park / #3 River Overlook',
+        access: 'In Park (north trailhead crossing)',
+        significance: 'Built in 1905 for the Rome, Watertown & Ogdensburg ("Hojack") Railroad to carry freight trains across the deep gorge north of High Falls.',
+      },
+
+      // Present (3)
+      {
+        id: 'terrace',
+        era: 'present',
+        title: 'High Falls Terrace & Heritage Walk (2026)',
+        shortLabel: 'High Falls Terrace (2026)',
+        locationGroup: 'terrace',
+        routeOrder: 1,
+        zone: 1,
+        stepFree: true,
+        x: 875,
+        y: 195,
+        olinRef: 'East rim starting hub at #26 Terrace Overlook',
+        access: 'In Park (Kiosk Location, step-free)',
+        significance: 'Inaugural phase of High Falls State Park featuring accessible gorge overlooks, the "Falls Field" gathering lawn, and the Heritage Walk honoring Rochester\'s immigrant and industrial communities.',
+      },
+      {
+        id: 'pont_de_rennes',
+        era: 'present',
+        title: 'Rehabilitated Pont de Rennes & Pedestrian Loop',
+        shortLabel: 'Rehabilitated Pont de Rennes',
+        locationGroup: 'bridge_span',
+        routeOrder: 4,
+        zone: 2,
+        stepFree: true,
+        x: 760,
+        y: 340,
+        olinRef: 'Mid-gorge span connecting #25 Train Trestle Walk to #21 South Lawn',
+        access: 'In Park (reopened Dec 2024, ADA accessible)',
+        significance: 'Structural steel restoration completed in late 2024 with decorative lighting, public art, and ADA-accessible connections linking both sides of the gorge.',
+      },
+      {
+        id: 'remediated_lawns',
+        era: 'present',
+        title: 'Remediated Gorge Lawns & Relic Garden',
+        shortLabel: 'Remediated Gorge Lawns',
+        locationGroup: 'remediated_lawns',
+        routeOrder: 17,
+        zone: 4,
+        stepFree: true,
+        x: 480,
+        y: 285,
+        olinRef: '#8 East Lawn, #10 Relic Garden, and #16 West Lawn',
+        access: 'In Park (central gorge basin)',
+        significance: 'Multi-phase brownfield cleanup replacing former industrial yards with native meadow plantings, riverfront lounges, and preserved stone relics.',
+      },
+    ];
+
+    // Helper to construct Wikimedia Commons resized photo URLs
+    const wikiImg = (filename) =>
+      `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}?width=720`;
+
+    // Curated Current-First + Dated Archival Photo Carousels for all 17 POIs
+    const POI_PHOTOS = {
+      falls_crest: [
+        {
+          url: wikiImg('Genesee_River_High_Falls_View_from_Pont_de_Rennes_Bridge,_Rochester_NY.jpg'),
+          dateBadge: 'Current • 2026',
+          isCurrent: true,
+          caption: 'High Falls 96-foot cataract viewed from Pont de Rennes at sunset.',
+          credit: 'Wikimedia Commons (July 2026)',
+        },
+        {
+          url: wikiImg('Genesee_Falls,_Rochester,_N.Y,_by_Adams,_S._F.,_1844-1876.jpg'),
+          dateBadge: 'ca. 1865',
+          isCurrent: false,
+          caption: 'Mid-19th-century photograph of the Genesee Falls crest and gorge rim.',
+          credit: 'S. F. Adams Archival Collection',
+        },
+        {
+          url: wikiImg('The_upper_falls_of_the_Genesee_at_Rochester,_N.Y.,_from_the_east_-_J._Young,_del.,_from_nature_;_on_stone_by_J.H._Bufford._LCCN2005693034.jpg'),
+          dateBadge: 'ca. 1836',
+          isCurrent: false,
+          caption: 'Early lithograph of the Upper Falls of the Genesee from the east rim.',
+          credit: 'J. H. Bufford / Library of Congress',
+        },
+      ],
+      basin_island: [
+        {
+          url: wikiImg('Genesee_River,_High_Falls,_Rochester,_NY.jpg'),
+          dateBadge: 'Current • Present',
+          isCurrent: true,
+          caption: 'Lower basin plunge pool and mid-river rocky island below High Falls.',
+          credit: 'Wikimedia Commons (NRHP #89000067)',
+        },
+        {
+          url: wikiImg('The_Genesee_Falls_at_Rochester,_by_E._&_H.T._Anthony_(Firm).jpg'),
+          dateBadge: 'ca. 1872',
+          isCurrent: false,
+          caption: 'Archival gorge basin view showing seasonal shoals and plunge pool rapids.',
+          credit: 'E. & H. T. Anthony Stereograph Archive',
+        },
+        {
+          url: wikiImg('The_upper_falls_of_the_Genesee_at_Rochester,_N.Y.,_from_the_east_-_J._Young,_del.,_from_nature_;_on_stone_by_J.H._Bufford._LCCN2005693034.jpg'),
+          dateBadge: 'ca. 1836',
+          isCurrent: false,
+          caption: 'Early 19th-century view of the Seneca fishing basin below the cataract.',
+          credit: 'J. H. Bufford / Library of Congress',
+        },
+      ],
+      portage_trail: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • Gorge Rim',
+          isCurrent: true,
+          caption: 'West gorge bluff and cliffside overlook tracing the historic portage corridor.',
+          credit: 'Wikimedia Commons Panorama',
+        },
+        {
+          url: wikiImg('Genesee_Falls,_Rochester,_N.Y,_by_Adams,_S._F.,_1844-1876.jpg'),
+          dateBadge: 'ca. 1865',
+          isCurrent: false,
+          caption: '19th-century gorge wall overlooking the traditional overland canoe portage.',
+          credit: 'S. F. Adams Archival Collection',
+        },
+      ],
+      east_survey: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • East Rim',
+          isCurrent: true,
+          caption: 'Present-day eastern cliff vantage looking across the Genesee Gorge.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('The_upper_falls_of_the_Genesee_at_Rochester,_N.Y.,_from_the_east_-_J._Young,_del.,_from_nature_;_on_stone_by_J.H._Bufford._LCCN2005693034.jpg'),
+          dateBadge: 'ca. 1836',
+          isCurrent: false,
+          caption: 'View of the falls from the east bluff matching early land survey sightlines.',
+          credit: 'J. H. Bufford / Library of Congress',
+        },
+      ],
+      cataract_diversion: [
+        {
+          url: wikiImg('Highfallsrochester.jpg'),
+          dateBadge: 'Current • Upper Crest',
+          isCurrent: true,
+          caption: 'Upper cataract approach above High Falls where early wing-dams diverted water.',
+          credit: 'Wikimedia Commons Featured Picture',
+        },
+        {
+          url: wikiImg('The_Genesee_Falls_at_Rochester,_by_E._&_H.T._Anthony_(Firm).jpg'),
+          dateBadge: 'ca. 1872',
+          isCurrent: false,
+          caption: 'Early raceway intakes and water-diversion channels above the falls crest.',
+          credit: 'E. & H. T. Anthony Archive',
+        },
+      ],
+      phelps_boundary: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • East Plateau',
+          isCurrent: true,
+          caption: 'East gorge plateau along the Genesee River—eastern line of the 1788 tract.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('The_upper_falls_of_the_Genesee_at_Rochester,_N.Y.,_from_the_east_-_J._Young,_del.,_from_nature_;_on_stone_by_J.H._Bufford._LCCN2005693034.jpg'),
+          dateBadge: 'ca. 1836',
+          isCurrent: false,
+          caption: 'Early gorge topography dividing the 1788 Phelps & Gorham land purchase.',
+          credit: 'Library of Congress',
+        },
+      ],
+      sam_patch: [
+        {
+          url: wikiImg('Genesee_River_High_Falls_View_from_Pont_de_Rennes_Bridge,_Rochester_NY.jpg'),
+          dateBadge: 'Current • 2026',
+          isCurrent: true,
+          caption: 'The 96-foot falls and plunge pool where Sam Patch made his final leap.',
+          credit: 'Wikimedia Commons (July 2026)',
+        },
+        {
+          url: wikiImg('Sampatchad.jpg'),
+          dateBadge: 'Nov 13, 1829',
+          isCurrent: false,
+          caption: 'Original broadside advertisement for Sam Patch\'s fatal 125-foot jump.',
+          credit: 'Rochester Public Library Local History Division',
+        },
+        {
+          url: wikiImg('The_upper_falls_of_the_Genesee_at_Rochester,_N.Y.,_from_the_east_-_J._Young,_del.,_from_nature_;_on_stone_by_J.H._Bufford._LCCN2005693034.jpg'),
+          dateBadge: 'ca. 1836',
+          isCurrent: false,
+          caption: 'High Falls crest just seven years after Patch\'s 1829 scaffold leap.',
+          credit: 'J. H. Bufford / Library of Congress',
+        },
+      ],
+      browns_race: [
+        {
+          url: wikiImg('High_Falls_of_Genesee_-_Rochester_NY_-_Browns_Race_Historical_District.jpg'),
+          dateBadge: 'Current • District',
+          isCurrent: true,
+          caption: 'Brown\'s Race Historic District and gorge tailrace outlets along the west wall.',
+          credit: 'Wikimedia Commons (NRHP #89000067)',
+        },
+        {
+          url: wikiImg('Genesee_Falls,_Rochester,_N.Y,_by_Adams,_S._F.,_1844-1876.jpg'),
+          dateBadge: 'ca. 1865',
+          isCurrent: false,
+          caption: 'Flour mills perched along the west rim discharging tailrace water into the gorge.',
+          credit: 'S. F. Adams Archival Collection',
+        },
+        {
+          url: wikiImg('The_Genesee_Falls_at_Rochester,_by_E._&_H.T._Anthony_(Firm).jpg'),
+          dateBadge: 'ca. 1872',
+          isCurrent: false,
+          caption: '19th-century Flour City mill row powered by the 1815 limestone raceway.',
+          credit: 'E. & H. T. Anthony Archive',
+        },
+      ],
+      platt_bridge: [
+        {
+          url: wikiImg('Pont_De_Rennes_Bridge_Rochester_NY.jpg'),
+          dateBadge: 'Current • Present',
+          isCurrent: true,
+          caption: 'The 1891 wrought-iron deck truss span standing 100 feet above the Genesee.',
+          credit: 'Kenneth C. Zirkel / Wikimedia Commons',
+        },
+        {
+          url: wikiImg('Rochester_NY_Pont_de_Rennes_2001.jpg'),
+          dateBadge: '2001',
+          isCurrent: false,
+          caption: 'View of the historic 1891 Platt Street truss structure prior to 2024 restoration.',
+          credit: 'Wikimedia Commons (2001)',
+        },
+      ],
+      water_works: [
+        {
+          url: wikiImg('High_Falls_-_Rochester_NY_-_Browns_Race_Historical_District.jpg'),
+          dateBadge: 'Current • West Rim',
+          isCurrent: true,
+          caption: 'Brown\'s Race Historic District surrounding the 1873 Rochester Water Works.',
+          credit: 'Wikimedia Commons (NRHP #89000067)',
+        },
+        {
+          url: wikiImg('The_Genesee_Falls_at_Rochester,_by_E._&_H.T._Anthony_(Firm).jpg'),
+          dateBadge: 'ca. 1872',
+          isCurrent: false,
+          caption: 'West rim industrial crest during the era of the Holly high-pressure water system.',
+          credit: 'E. & H. T. Anthony Archive',
+        },
+      ],
+      rgbe_station: [
+        {
+          url: wikiImg('High_Falls_of_Genesee_-_Rochester_NY_-_Browns_Race_Historical_District.jpg'),
+          dateBadge: 'Current • Hydro Wall',
+          isCurrent: true,
+          caption: 'West cliff hydroelectric penstocks and Station 2 powerhouse below Brown\'s Race.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('Highfallsrochester.jpg'),
+          dateBadge: '2009',
+          isCurrent: false,
+          caption: 'View of the gorge rim and former RG&E Beebee & Station 2 power complex.',
+          credit: 'Wikimedia Commons (2009)',
+        },
+      ],
+      incinerator: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • Gorge Floor',
+          isCurrent: true,
+          caption: 'West gorge floor north of Bausch St. where the preserved smokestack relic stands.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('Genesee_Falls,_Rochester,_N.Y,_by_Adams,_S._F.,_1844-1876.jpg'),
+          dateBadge: 'Archival Gorge',
+          isCurrent: false,
+          caption: 'Historic lower gorge industrial flats prior to 20th-century municipal development.',
+          credit: 'Archival Gorge Collection',
+        },
+      ],
+      coal_gas: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • East Flats',
+          isCurrent: true,
+          caption: 'Remediated east river flats formerly occupied by RG&E gasification & B+L Glass.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('Rochester_NY_Pont_de_Rennes_2001.jpg'),
+          dateBadge: '2001',
+          isCurrent: false,
+          caption: 'Pre-remediation industrial riverbanks along the lower Genesee Gorge.',
+          credit: 'Wikimedia Commons (2001)',
+        },
+      ],
+      running_track: [
+        {
+          url: wikiImg('Hojack_Swing_Bridge_over_the_Genesee_River,_in_Rochester_New_York.jpg'),
+          dateBadge: 'Current • Trail Span',
+          isCurrent: true,
+          caption: 'Historic 1905 Hojack / Running Track rail crossing spanning the Genesee River.',
+          credit: 'Wikimedia Commons (2010)',
+        },
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: '2019',
+          isCurrent: false,
+          caption: 'Northern gorge corridor connecting the former rail bridge to the park loop.',
+          credit: 'Wikimedia Commons (2019)',
+        },
+      ],
+      terrace: [
+        {
+          url: wikiImg('Genesee_River_High_Falls_View_from_Pont_de_Rennes_Bridge,_Rochester_NY.jpg'),
+          dateBadge: 'Current • 2026',
+          isCurrent: true,
+          caption: 'High Falls Terrace overlook and sweeping waterfall view at the kiosk hub.',
+          credit: 'Wikimedia Commons (July 2026)',
+        },
+        {
+          url: wikiImg('Highfallsrochester.jpg'),
+          dateBadge: '2009',
+          isCurrent: false,
+          caption: 'East gorge rim overlook prior to the 2026 High Falls Terrace & Heritage Walk.',
+          credit: 'Wikimedia Commons (2009)',
+        },
+      ],
+      pont_de_rennes: [
+        {
+          url: wikiImg('Pont_De_Rennes_Bridge_rennovation_Rochester_NY_2024-04-06_13-08-49_1.jpg'),
+          dateBadge: 'Current • 2024 Rehab',
+          isCurrent: true,
+          caption: 'Pont de Rennes structural rehabilitation and pedestrian promenade upgrade.',
+          credit: 'Wikimedia Commons (April 2024)',
+        },
+        {
+          url: wikiImg('Pont_De_Rennes_Bridge_Rochester_NY.jpg'),
+          dateBadge: '2019',
+          isCurrent: false,
+          caption: 'Pont de Rennes pedestrian bridge with Kodak Tower in the background.',
+          credit: 'Kenneth C. Zirkel (2019)',
+        },
+        {
+          url: wikiImg('Rochester_NY_Pont_de_Rennes_2001.jpg'),
+          dateBadge: '2001',
+          isCurrent: false,
+          caption: 'Earlier view of the Pont de Rennes deck and railings across the gorge.',
+          credit: 'Wikimedia Commons (2001)',
+        },
+      ],
+      remediated_lawns: [
+        {
+          url: wikiImg('High_Falls_of_the_Genesee_panorama,_Rochester,_New_York_-_20190331.jpg'),
+          dateBadge: 'Current • Gorge Basin',
+          isCurrent: true,
+          caption: 'Central gorge basin transforming from industrial yards into native riverfront lawns.',
+          credit: 'Wikimedia Commons',
+        },
+        {
+          url: wikiImg('Genesee_River,_High_Falls,_Rochester,_NY.jpg'),
+          dateBadge: '2017',
+          isCurrent: false,
+          caption: 'Gorge floor vegetation and riverbanks ahead of State Park re-wilding.',
+          credit: 'Wikimedia Commons (2017)',
+        },
+      ],
+    };
+
+    // 3 Curated Smart Loops (now using independent POI IDs, showcasing consecutive co-located stops)
+    const SMART_LOOPS = [
+      {
+        id: 'loop-25',
+        name: '25-Min Rim & Bridge',
+        badge: 'Step-Free',
+        miles: 0.6,
+        mins: 25,
+        color: '#FACE00',
+        desc: 'Gentle upper-rim paths, High Falls Crest, Pont de Rennes & Island Overlook.',
+        poiIds: ['terrace', 'falls_crest', 'pont_de_rennes', 'basin_island', 'browns_race'],
+        segments: ['seg-A', 'seg-B', 'seg-C'],
+        hasReturnA: true,
+        hasReturnB: true,
+      },
+      {
+        id: 'loop-45',
+        name: '45-Min Industrial Power Circuit',
+        badge: 'Includes Stairs',
+        miles: 1.1,
+        mins: 45,
+        color: '#F59E0B',
+        desc: 'Both Bridge eras, Brown\'s Race mills, RG&E Station 2, Smokestack & East Survey.',
+        poiIds: ['terrace', 'platt_bridge', 'pont_de_rennes', 'browns_race', 'rgbe_station', 'incinerator', 'east_survey'],
+        segments: ['seg-A', 'seg-C', 'seg-D', 'seg-E'],
+        hasReturnA: false,
+        hasReturnB: false,
+      },
+      {
+        id: 'loop-75',
+        name: '75-Min Full Gorge Loop',
+        badge: 'Full Elevation',
+        miles: 1.8,
+        mins: 75,
+        color: '#F97316',
+        desc: 'All 4 zones including both Bridge eras & both Island eras as consecutive stops.',
+        poiIds: ['terrace', 'platt_bridge', 'pont_de_rennes', 'basin_island', 'sam_patch', 'browns_race', 'rgbe_station', 'incinerator', 'running_track', 'coal_gas', 'remediated_lawns', 'east_survey'],
+        segments: ['seg-A', 'seg-B', 'seg-C', 'seg-D', 'seg-E', 'seg-F'],
+        hasReturnA: false,
+        hasReturnB: true,
+      },
+    ];
+
+    // Application State
+    const state = {
+      currentEra: '1600s',
+      mapMode: 'street',
+      savedPoiIds: [], // Independent POI IDs!
+      activeLoopId: null,
+      stepFreeOnly: false,
+      activePoiId: null,
+      poiCarouselIdx: 0,
+      itineraryTab: 'saved',
+      mobileCheckpointIdx: 0,
+      mobileArActive: false,
+      isIdle: true,
+    };
+
+    let idleCycleInterval = null;
+    let inactivityTimeout = null;
+    const IDLE_CYCLE_MS = 3500;
+    const INACTIVITY_RETURN_MS = 60000;
+
+    function createSvgEl(tag, attrs = {}) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, v);
+      }
+      return el;
+    }
+
+    function getPoi(id) {
+      return POIS.find((p) => p.id === id);
+    }
+
+    function getEraLabel(eraId) {
+      const e = ERAS.find((item) => item.id === eraId);
+      return e ? e.label : eraId;
+    }
+
+    // Compute ordered list of effective POI objects (respecting active Smart Loop & Step-Free filter)
+    function getEffectivePois() {
+      const sourceIds = state.activeLoopId
+        ? SMART_LOOPS.find((l) => l.id === state.activeLoopId).poiIds
+        : state.savedPoiIds;
+
+      const uniqueIds = Array.from(new Set(sourceIds));
+      let list = uniqueIds.map(getPoi).filter(Boolean);
+      if (state.stepFreeOnly) {
+        list = list.filter((p) => p.stepFree);
+      }
+      return list.sort((a, b) => a.routeOrder - b.routeOrder);
+    }
+
+    // Compute route distance & time WITHOUT double-counting co-located consecutive stops
+    function getRouteMetrics() {
+      const stops = getEffectivePois();
+      if (stops.length === 0) {
+        return { count: 0, miles: 0, mins: 0 };
+      }
+      if (state.activeLoopId && !state.stepFreeOnly) {
+        const loop = SMART_LOOPS.find((l) => l.id === state.activeLoopId);
+        return { count: stops.length, miles: loop.miles, mins: loop.mins };
+      }
+      // Count only unique physical locations for walking distance/time
+      let uniquePhysicalCount = 0;
+      let prevGroup = null;
+      stops.forEach((s) => {
+        if (s.locationGroup !== prevGroup) {
+          uniquePhysicalCount += 1;
+          prevGroup = s.locationGroup;
+        }
+      });
+      const miles = +(uniquePhysicalCount * 0.22).toFixed(1);
+      const mins = uniquePhysicalCount * 9;
+      return { count: stops.length, miles, mins };
+    }
+
+    // ==================== RENDER TIMELINE & ERA ====================
+    function renderTimeline() {
+      const container = document.getElementById('timeline-buttons');
+      container.innerHTML = '';
+
+      ERAS.forEach((era) => {
+        const isActive = era.id === state.currentEra;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = era.label;
+        btn.className = isActive
+          ? 'h-full rounded-lg font-display font-bold text-sm sm:text-base tracking-wide bg-forest text-white border-b-4 border-accentYellow shadow-xs transition'
+          : 'h-full rounded-lg font-display font-semibold text-sm sm:text-base tracking-wide bg-mist text-forest hover:bg-sage/30 border-b-4 border-transparent transition';
+        btn.addEventListener('click', () => setEra(era.id));
+        container.appendChild(btn);
+      });
+
+      const activeEra = ERAS.find((e) => e.id === state.currentEra);
+      document.getElementById('era-badge').textContent = activeEra.label;
+      document.getElementById('era-title').textContent = activeEra.title;
+      document.getElementById('era-summary').textContent = activeEra.summary;
+      document.getElementById('legend-era-tag').textContent = activeEra.label;
+      document.getElementById('legend-era-features').textContent = activeEra.legend;
+
+      // Toggle historically accurate SVG era overlays & apply era base theme class
+      const mainMapEl = document.getElementById('main-map');
+      ERAS.forEach((era) => {
+        mainMapEl.classList.remove(`era-theme-${era.id}`);
+        const layer = document.getElementById(`era-${era.id}`);
+        if (layer) {
+          layer.setAttribute('opacity', era.id === state.currentEra ? '1' : '0');
+        }
+      });
+      mainMapEl.classList.add(`era-theme-${state.currentEra}`);
+
+      // Dynamically show/hide Bridge Style Key based on bridges present in this era
+      const bridgeKey = document.getElementById('bridge-style-key');
+      const keyVehicle = document.getElementById('key-vehicle');
+      const keyPedestrian = document.getElementById('key-pedestrian');
+      const keyRail = document.getElementById('key-rail');
+      const hasVehicle = ['1800s', '1900s', 'present'].includes(state.currentEra);
+      const hasPedestrian = state.currentEra === 'present';
+      const hasRail = state.currentEra === '1900s';
+
+      if (hasVehicle || hasPedestrian || hasRail) {
+        bridgeKey.classList.remove('hidden');
+        bridgeKey.classList.add('flex');
+        keyVehicle.classList.toggle('hidden', !hasVehicle);
+        keyVehicle.classList.toggle('inline-flex', hasVehicle);
+        keyPedestrian.classList.toggle('hidden', !hasPedestrian);
+        keyPedestrian.classList.toggle('inline-flex', hasPedestrian);
+        keyRail.classList.toggle('hidden', !hasRail);
+        keyRail.classList.toggle('inline-flex', hasRail);
+      } else {
+        bridgeKey.classList.add('hidden');
+        bridgeKey.classList.remove('flex');
+      }
+    }
+
+    function setEra(eraId) {
+      state.currentEra = eraId;
+      closePoiDrawer();
+      renderTimeline();
+      renderMainMapPins();
+    }
+
+    // ==================== RENDER MAIN MAP POI PINS ====================
+    function renderMainMapPins() {
+      const layer = document.getElementById('main-map-pins');
+      layer.innerHTML = '';
+
+      const eraPois = POIS.filter((p) => p.era === state.currentEra);
+
+      eraPois.forEach((poi) => {
+        const isSaved = state.savedPoiIds.includes(poi.id);
+
+        // Outer group strictly holds SVG translate(x, y) — NEVER CSS transformed
+        const pinGroup = createSvgEl('g', {
+          class: 'poi-pin',
+          transform: `translate(${poi.x}, ${poi.y})`,
+          filter: 'url(#pinDropShadow)',
+          role: 'button',
+          tabindex: '0',
+          'aria-label': poi.title,
+        });
+
+        // Inner group holds all hover scaling
+        const inner = createSvgEl('g', { class: 'pin-inner' });
+
+        // Figma-style teardrop pin body
+        const pinFill = isSaved ? '#FACE00' : '#233F2B';
+        const pinStroke = isSaved ? '#233F2B' : '#FFFFFF';
+        const teardrop = createSvgEl('path', {
+          d: 'M 0 0 C -9 -11, -15 -19, -15 -27 A 15 15 0 1 1 15 -27 C 15 -19, 9 -11, 0 0 Z',
+          fill: pinFill,
+          stroke: pinStroke,
+          'stroke-width': '2.4',
+        });
+        inner.appendChild(teardrop);
+
+        if (isSaved) {
+          // Forest-green checkmark inside yellow pin
+          const check = createSvgEl('path', {
+            d: 'M -5.5 -27 L -1.5 -23 L 6 -31',
+            fill: 'none',
+            stroke: '#233F2B',
+            'stroke-width': '2.8',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          });
+          inner.appendChild(check);
+        } else {
+          // Crisp yellow dot inside forest-green pin
+          const dot = createSvgEl('circle', {
+            cx: '0',
+            cy: '-27',
+            r: '5.5',
+            fill: '#FACE00',
+          });
+          inner.appendChild(dot);
+        }
+
+        // White pill label below pin tip
+        const pillWidth = Math.max(108, poi.shortLabel.length * 6.8 + 22);
+        const labelGroup = createSvgEl('g', { transform: 'translate(0, 14)' });
+        const pillRect = createSvgEl('rect', {
+          x: (-pillWidth / 2).toFixed(1),
+          y: '-11',
+          width: pillWidth.toFixed(1),
+          height: '22',
+          rx: '11',
+          fill: '#FFFFFF',
+          stroke: isSaved ? '#FACE00' : '#233F2B',
+          'stroke-width': isSaved ? '2.2' : '1.4',
+        });
+        const pillText = createSvgEl('text', {
+          x: '0',
+          y: '3.8',
+          'text-anchor': 'middle',
+          fill: '#1A241D',
+          'font-family': 'Inter, sans-serif',
+          'font-size': '11',
+          'font-weight': '700',
+        });
+        pillText.textContent = poi.shortLabel;
+
+        labelGroup.appendChild(pillRect);
+        labelGroup.appendChild(pillText);
+        inner.appendChild(labelGroup);
+        pinGroup.appendChild(inner);
+
+        pinGroup.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openPoiDrawer(poi.id);
+        });
+        pinGroup.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openPoiDrawer(poi.id);
+          }
+        });
+
+        layer.appendChild(pinGroup);
+      });
+    }
+
+    // ==================== POI DETAIL DRAWER & PHOTO CAROUSEL ====================
+    function renderPoiCarousel(poiId) {
+      const poi = getPoi(poiId);
+      const photos = POI_PHOTOS[poiId] || [
+        {
+          url: `https://placehold.co/720x420/233F2B/FACE00?text=${encodeURIComponent(poi ? poi.shortLabel : 'High Falls')}`,
+          dateBadge: 'Current',
+          isCurrent: true,
+          caption: poi ? poi.title : 'High Falls State Park',
+          credit: 'High Falls State Park Archive',
+        },
+      ];
+
+      const total = photos.length;
+      if (state.poiCarouselIdx >= total) state.poiCarouselIdx = 0;
+      if (state.poiCarouselIdx < 0) state.poiCarouselIdx = total - 1;
+
+      const current = photos[state.poiCarouselIdx];
+      const imgEl = document.getElementById('poi-carousel-img');
+      const dateEl = document.getElementById('poi-carousel-date');
+      const counterEl = document.getElementById('poi-carousel-counter');
+      const captionEl = document.getElementById('poi-carousel-caption');
+      const creditEl = document.getElementById('poi-carousel-credit');
+      const dotsEl = document.getElementById('poi-carousel-dots');
+      const prevBtn = document.getElementById('btn-carousel-prev');
+      const nextBtn = document.getElementById('btn-carousel-next');
+
+      const fallbackUrl = `https://placehold.co/720x420/233F2B/FACE00?text=${encodeURIComponent(
+        (poi ? poi.shortLabel : 'High Falls') + ' • ' + current.dateBadge
+      )}`;
+
+      imgEl.onerror = () => {
+        if (imgEl.src !== fallbackUrl) {
+          imgEl.src = fallbackUrl;
+        }
+      };
+      imgEl.src = current.url;
+      imgEl.alt = current.caption;
+
+      dateEl.textContent = current.dateBadge;
+      dateEl.className = current.isCurrent
+        ? 'absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full font-display font-bold text-[11px] uppercase tracking-wider shadow bg-accentYellow text-charcoal'
+        : 'absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full font-display font-bold text-[11px] uppercase tracking-wider shadow bg-forest text-white border border-white/30';
+
+      counterEl.textContent = `${state.poiCarouselIdx + 1} / ${total}`;
+      captionEl.textContent = current.caption;
+      creditEl.textContent = current.credit;
+
+      prevBtn.classList.toggle('hidden', total <= 1);
+      nextBtn.classList.toggle('hidden', total <= 1);
+
+      dotsEl.innerHTML = '';
+      photos.forEach((_, idx) => {
+        const dot = document.createElement('button');
+        dot.type = 'button';
+        dot.setAttribute('aria-label', `Photo ${idx + 1}`);
+        dot.className = idx === state.poiCarouselIdx
+          ? 'w-5 h-2 rounded-full bg-accentYellow transition-all'
+          : 'w-2 h-2 rounded-full bg-white/60 hover:bg-white transition-all';
+        dot.addEventListener('click', () => {
+          state.poiCarouselIdx = idx;
+          renderPoiCarousel(poiId);
+        });
+        dotsEl.appendChild(dot);
+      });
+    }
+
+    function openPoiDrawer(poiId) {
+      const poi = getPoi(poiId);
+      if (!poi) return;
+      state.activePoiId = poiId;
+      state.poiCarouselIdx = 0;
+
+      document.getElementById('poi-drawer-era').textContent = getEraLabel(poi.era);
+      document.getElementById('poi-drawer-zone').textContent = `Zone ${poi.zone}`;
+      document.getElementById('poi-drawer-title').textContent = poi.title;
+      document.getElementById('poi-drawer-significance').textContent = poi.significance;
+      document.getElementById('poi-drawer-olin').textContent = poi.olinRef;
+      document.getElementById('poi-drawer-access').textContent = poi.access;
+
+      const accessBadge = document.getElementById('poi-drawer-access-badge');
+      if (poi.stepFree) {
+        accessBadge.textContent = '✓ Step-Free Accessible';
+        accessBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900';
+      } else {
+        accessBadge.textContent = '⚠ Includes Scramble Steps';
+        accessBadge.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900';
+      }
+
+      // Check if another era shares this physical overlook
+      const siblings = POIS.filter((p) => p.locationGroup === poi.locationGroup && p.id !== poi.id);
+      const sharedPill = document.getElementById('poi-drawer-shared-pill');
+      if (siblings.length > 0) {
+        sharedPill.textContent = `Shares overlook with ${siblings[0].title} (${getEraLabel(siblings[0].era)}) — both can be added as consecutive stops.`;
+        sharedPill.classList.remove('hidden');
+      } else {
+        sharedPill.classList.add('hidden');
+      }
+
+      renderPoiCarousel(poiId);
+      updatePoiDrawerButtons();
+
+      const drawer = document.getElementById('poi-drawer');
+      drawer.classList.remove('hidden');
+      drawer.classList.add('flex');
+    }
+
+    function updatePoiDrawerButtons() {
+      if (!state.activePoiId) return;
+      const isSaved = state.savedPoiIds.includes(state.activePoiId);
+      const btnToggle = document.getElementById('btn-poi-toggle-route');
+      const btnView = document.getElementById('btn-poi-view-route');
+
+      if (isSaved) {
+        btnToggle.textContent = '✓ Saved in Route (Remove)';
+        btnToggle.className = 'px-4 py-2 rounded-xl font-display font-bold text-xs sm:text-sm uppercase tracking-wide shadow transition bg-forest text-white hover:bg-forestDark';
+      } else {
+        btnToggle.textContent = '+ Add to Route';
+        btnToggle.className = 'px-4 py-2 rounded-xl font-display font-bold text-xs sm:text-sm uppercase tracking-wide shadow transition bg-accentYellow text-charcoal hover:bg-yellow-300';
+      }
+
+      btnView.classList.toggle('hidden', state.savedPoiIds.length === 0);
+    }
+
+    function closePoiDrawer() {
+      state.activePoiId = null;
+      const drawer = document.getElementById('poi-drawer');
+      drawer.classList.add('hidden');
+      drawer.classList.remove('flex');
+    }
+
+    function togglePoiInRoute(poiId) {
+      state.activeLoopId = null; // Switching to custom saved stops
+      const idx = state.savedPoiIds.indexOf(poiId);
+      if (idx >= 0) {
+        state.savedPoiIds.splice(idx, 1);
+      } else {
+        state.savedPoiIds.push(poiId);
+      }
+      renderMainMapPins();
+      updatePoiDrawerButtons();
+      updateRouteSummary();
+    }
+
+    function updateRouteSummary() {
+      const metrics = getRouteMetrics();
+      const summaryEl = document.getElementById('route-summary-text');
+      const btnOpen = document.getElementById('btn-open-itinerary');
+
+      if (metrics.count === 0) {
+        summaryEl.textContent = 'My Route: 0 Stops Selected — Tap any pin or explore Curated Smart Loops';
+        btnOpen.textContent = 'Plan a Route →';
+      } else {
+        const labelPrefix = state.activeLoopId
+          ? SMART_LOOPS.find((l) => l.id === state.activeLoopId).name
+          : 'My Route';
+        summaryEl.textContent = `${labelPrefix}: ${metrics.count} Stop${metrics.count === 1 ? '' : 's'} • ${metrics.miles} mi • ~${metrics.mins} min`;
+        btnOpen.textContent = 'View Trail Itinerary →';
+      }
+    }
+
+    // ==================== TRAIL ITINERARY & DIRECTIONAL ARROWS ====================
+    function determineActiveSegments(stops) {
+      if (state.activeLoopId && !state.stepFreeOnly) {
+        const loop = SMART_LOOPS.find((l) => l.id === state.activeLoopId);
+        return {
+          segments: new Set(loop.segments),
+          hasReturnA: loop.hasReturnA,
+          hasReturnB: loop.hasReturnB,
+        };
+      }
+
+      const segs = new Set();
+      let hasReturnA = false;
+      let hasReturnB = false;
+
+      if (stops.length === 0) {
+        return { segments: segs, hasReturnA, hasReturnB };
+      }
+
+      const ids = new Set(stops.map((s) => s.id));
+      const zones = new Set(stops.map((s) => s.zone));
+      const hasIsland = ids.has('basin_island') || ids.has('sam_patch');
+      const hasIncinerator = ids.has('incinerator');
+      const hasZone4 = zones.has(4);
+      const hasZone3 = zones.has(3);
+      const hasZone2 = zones.has(2);
+      const hasNorthLoop = ids.has('running_track') || ids.has('coal_gas') || ids.has('phelps_boundary') || ids.has('remediated_lawns');
+
+      // Segment A: Terrace to Bridge & West Landing
+      if (hasZone2 || hasZone3 || hasZone4) {
+        segs.add('seg-A');
+      }
+      // Segment B: Island Spur (always doubles back)
+      if (hasIsland) {
+        segs.add('seg-B');
+        hasReturnB = true;
+      }
+      // Segment C: West Rim
+      if (hasZone3 || hasZone4) {
+        segs.add('seg-C');
+      }
+      // Segment D: West Gorge Floor / Scramble Steps
+      if (hasIncinerator && !state.stepFreeOnly) {
+        segs.add('seg-D');
+      }
+      // Segment E: Central Crossing / East Rim return
+      if (hasZone4) {
+        segs.add('seg-E');
+      }
+      // Segment F: Full Northern Gorge Loop
+      if (hasNorthLoop) {
+        segs.add('seg-F');
+      }
+
+      // If visitor crosses Pont de Rennes (Zones 2 or 3) but does NOT loop around Zone 4, show parallel return leg A
+      if ((hasZone2 || hasZone3) && !hasZone4) {
+        hasReturnA = true;
+      }
+
+      return { segments: segs, hasReturnA, hasReturnB };
+    }
+
+    // Place evenly spaced chevron arrows along an SVG <path> using tangent math
+    function drawArrowsAlongPath(pathEl, targetLayer, options = {}) {
+      const { spacing = 75, fill = '#233F2B', stroke = '#FFFFFF', size = 6.5 } = options;
+      const totalLen = pathEl.getTotalLength();
+      if (!totalLen || totalLen < 24) return;
+
+      const count = Math.max(1, Math.floor(totalLen / spacing));
+      for (let i = 1; i <= count; i++) {
+        const dist = (totalLen * i) / (count + 1);
+        const pt = pathEl.getPointAtLength(dist);
+        const ptAhead = pathEl.getPointAtLength(Math.min(totalLen, dist + 2));
+        const angle = (Math.atan2(ptAhead.y - pt.y, ptAhead.x - pt.x) * 180) / Math.PI;
+
+        const arrow = createSvgEl('polygon', {
+          points: `${size},0 ${-size},${-size * 0.72} ${-size * 0.4},0 ${-size},${size * 0.72}`,
+          fill,
+          stroke,
+          'stroke-width': '1.2',
+          'stroke-linejoin': 'round',
+          transform: `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}) rotate(${angle.toFixed(1)})`,
+        });
+        targetLayer.appendChild(arrow);
+      }
+    }
+
+    function renderItinerary() {
+      const stops = getEffectivePois();
+      const metrics = getRouteMetrics();
+
+      // Header & filter badges
+      const activeLoop = state.activeLoopId ? SMART_LOOPS.find((l) => l.id === state.activeLoopId) : null;
+      document.getElementById('itin-map-badge').textContent = activeLoop
+        ? activeLoop.name
+        : 'Custom Route Preview';
+      document.getElementById('itin-stepfree-badge').classList.toggle('hidden', !state.stepFreeOnly);
+      document.getElementById('filter-stepfree').checked = state.stepFreeOnly;
+
+      // Update tabs
+      document.getElementById('tab-saved-count').textContent = String(state.savedPoiIds.length);
+      const isSavedTab = state.itineraryTab === 'saved';
+      document.getElementById('tab-saved').className = isSavedTab
+        ? 'px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-forest text-white transition'
+        : 'px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-white text-forest border border-sage/40 hover:bg-mistLight transition';
+      document.getElementById('tab-loops').className = !isSavedTab
+        ? 'px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-forest text-white transition'
+        : 'px-3.5 py-1.5 rounded-lg font-display font-bold text-xs sm:text-sm uppercase tracking-wider bg-white text-forest border border-sage/40 hover:bg-mistLight transition';
+
+      document.getElementById('panel-saved').classList.toggle('hidden', !isSavedTab);
+      const panelLoops = document.getElementById('panel-loops');
+      panelLoops.classList.toggle('hidden', isSavedTab);
+      panelLoops.classList.toggle('grid', !isSavedTab);
+
+      // Render Saved Stops List (showing consecutive co-located connectors)
+      const savedListEl = document.getElementById('panel-saved');
+      savedListEl.innerHTML = '';
+
+      if (stops.length === 0) {
+        savedListEl.innerHTML = `
+          <div class="bg-white/80 rounded-xl p-4 border border-dashed border-sage text-center">
+            <div class="font-display font-bold text-sm text-forest">No stops selected yet</div>
+            <p class="text-xs text-forest/75 mt-1">
+              Close this panel to tap pins on the map, or switch to <strong>Curated Smart Loops</strong> above to load a preset walk.
+            </p>
+          </div>
+        `;
+      } else {
+        stops.forEach((poi, idx) => {
+          const prev = idx > 0 ? stops[idx - 1] : null;
+          const isSameSpot = prev && prev.locationGroup === poi.locationGroup;
+
+          const card = document.createElement('div');
+          card.className = isSameSpot
+            ? 'bg-white rounded-xl px-3 py-2 border-l-4 border-accentYellow border border-sage/40 flex items-center justify-between gap-2 ml-4 shadow-2xs'
+            : 'bg-white rounded-xl px-3 py-2 border border-sage/40 flex items-center justify-between gap-2 shadow-2xs';
+
+          card.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-6 h-6 rounded-full bg-forest text-accentYellow font-display font-bold text-xs flex items-center justify-center shrink-0">
+                ${idx + 1}
+              </span>
+              <div class="min-w-0">
+                <div class="font-semibold text-xs sm:text-sm text-forest truncate">${poi.title}</div>
+                <div class="text-[11px] text-forest/75 truncate">
+                  ${
+                    isSameSpot
+                      ? `↳ Same physical spot as Stop #${idx} (0 min walk • Switch Time Lens)`
+                      : `${getEraLabel(poi.era)} • Zone ${poi.zone} • ${poi.stepFree ? 'Step-Free' : 'Includes Stairs'}`
+                  }
+                </div>
+              </div>
+            </div>
+            ${
+              !state.activeLoopId
+                ? `<button type="button" data-remove-id="${poi.id}" class="shrink-0 text-xs font-semibold text-sage hover:text-red-700 px-2 py-1 rounded">✕</button>`
+                : ''
+            }
+          `;
+
+          const removeBtn = card.querySelector('[data-remove-id]');
+          if (removeBtn) {
+            removeBtn.addEventListener('click', () => {
+              state.savedPoiIds = state.savedPoiIds.filter((id) => id !== poi.id);
+              renderMainMapPins();
+              updateRouteSummary();
+              renderItinerary();
+            });
+          }
+          savedListEl.appendChild(card);
+        });
+      }
+
+      // Render 3 Curated Smart Loop Cards
+      panelLoops.innerHTML = '';
+      SMART_LOOPS.forEach((loop) => {
+        const isSelected = state.activeLoopId === loop.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = isSelected
+          ? 'text-left bg-forest text-white rounded-xl p-3 border-2 border-accentYellow shadow transition flex flex-col justify-between'
+          : 'text-left bg-white hover:bg-mistLight text-forest rounded-xl p-3 border border-sage/50 shadow-2xs transition flex flex-col justify-between';
+
+        card.innerHTML = `
+          <div>
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-display font-bold text-xs sm:text-sm leading-tight">${loop.name}</span>
+            </div>
+            <span class="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+              isSelected ? 'bg-accentYellow text-charcoal' : 'bg-mist text-forest'
+            }">${loop.badge}</span>
+            <p class="text-[11px] mt-1.5 leading-snug ${isSelected ? 'text-mist' : 'text-forest/80'}">${loop.desc}</p>
+          </div>
+          <div class="mt-2 pt-1.5 border-t ${isSelected ? 'border-white/20 text-accentYellow' : 'border-sage/30 text-forest'} text-[11px] font-bold">
+            ${loop.miles} mi • ${loop.mins} min • ${loop.poiIds.length} stops
+          </div>
+        `;
+
+        card.addEventListener('click', () => {
+          state.activeLoopId = isSelected ? null : loop.id;
+          updateRouteSummary();
+          renderItinerary();
+        });
+        panelLoops.appendChild(card);
+      });
+
+      // Highlight Active Trail Segments & Draw Directional Chevron Arrows
+      const { segments, hasReturnA, hasReturnB } = determineActiveSegments(stops);
+      const arrowLayer = document.getElementById('itinerary-route-arrows');
+      arrowLayer.innerHTML = '';
+
+      ['seg-A', 'seg-B', 'seg-C', 'seg-D', 'seg-E', 'seg-F'].forEach((segId) => {
+        const isActive = segments.has(segId);
+        const fillEl = document.getElementById(segId);
+        const casingEl = document.getElementById(`${segId}-casing`);
+        if (fillEl) fillEl.setAttribute('opacity', isActive ? '1' : '0.14');
+        if (casingEl) casingEl.setAttribute('opacity', isActive ? '0.92' : '0.08');
+
+        if (isActive && fillEl) {
+          drawArrowsAlongPath(fillEl, arrowLayer, {
+            spacing: segId === 'seg-B' ? 45 : 78,
+            fill: '#233F2B',
+            stroke: '#FACE00',
+            size: 6.5,
+          });
+        }
+      });
+
+      // Return Legs (Double-Back)
+      const retA = document.getElementById('ret-A');
+      const retB = document.getElementById('ret-B');
+      retA.setAttribute('opacity', hasReturnA ? '0.95' : '0');
+      retB.setAttribute('opacity', hasReturnB ? '0.95' : '0');
+
+      if (hasReturnA) {
+        drawArrowsAlongPath(retA, arrowLayer, {
+          spacing: 85,
+          fill: '#0F766E',
+          stroke: '#FFFFFF',
+          size: 6,
+        });
+      }
+      if (hasReturnB) {
+        drawArrowsAlongPath(retB, arrowLayer, {
+          spacing: 45,
+          fill: '#0F766E',
+          stroke: '#FFFFFF',
+          size: 5.5,
+        });
+      }
+
+      const legendRet = document.getElementById('legend-return-item');
+      legendRet.classList.toggle('opacity-100', hasReturnA || hasReturnB);
+      legendRet.classList.toggle('opacity-45', !(hasReturnA || hasReturnB));
+
+      // Render Numbered Active Stop Pins on Itinerary Map (grouping co-located stops as '2–3')
+      const pinLayer = document.getElementById('itinerary-map-pins');
+      pinLayer.innerHTML = '';
+
+      const groupedMarkers = [];
+      stops.forEach((poi, idx) => {
+        const num = idx + 1;
+        const last = groupedMarkers[groupedMarkers.length - 1];
+        if (last && last.locationGroup === poi.locationGroup) {
+          last.endNum = num;
+        } else {
+          groupedMarkers.push({
+            locationGroup: poi.locationGroup,
+            x: poi.x,
+            y: poi.y,
+            startNum: num,
+            endNum: num,
+            label: poi.shortLabel,
+          });
+        }
+      });
+
+      groupedMarkers.forEach((m) => {
+        const badgeText = m.startNum === m.endNum ? String(m.startNum) : `${m.startNum}–${m.endNum}`;
+        const pillW = m.startNum === m.endNum ? 26 : 42;
+        const g = createSvgEl('g', {
+          transform: `translate(${m.x}, ${m.y})`,
+          filter: 'url(#itinPinShadow)',
+        });
+
+        const rect = createSvgEl('rect', {
+          x: (-pillW / 2).toFixed(1),
+          y: '-13',
+          width: String(pillW),
+          height: '26',
+          rx: '13',
+          fill: '#FACE00',
+          stroke: '#233F2B',
+          'stroke-width': '2.6',
+        });
+        const txt = createSvgEl('text', {
+          x: '0',
+          y: '4.5',
+          'text-anchor': 'middle',
+          fill: '#1A241D',
+          'font-family': 'Oswald, sans-serif',
+          'font-size': '13',
+          'font-weight': '700',
+        });
+        txt.textContent = badgeText;
+
+        g.appendChild(rect);
+        g.appendChild(txt);
+        pinLayer.appendChild(g);
+      });
+
+      // Footer Totals
+      document.getElementById('itin-footer-totals').innerHTML =
+        `Total Distance: ${metrics.miles.toFixed(1)} Miles &nbsp;|&nbsp; Est. Time: ${metrics.mins} Mins &nbsp;|&nbsp; ${metrics.count} Stop${metrics.count === 1 ? '' : 's'}`;
+
+      const uniqueZones = Array.from(new Set(stops.map((s) => s.zone))).sort();
+      document.getElementById('itin-footer-zones').textContent =
+        uniqueZones.length > 0
+          ? `Active Zones: ${uniqueZones.map((z) => `Zone ${z}`).join(' • ')}`
+          : 'Select stops or a Smart Loop to preview active zones';
+    }
+
+    function openItinerary() {
+      closePoiDrawer();
+      const overlay = document.getElementById('itinerary-overlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+      renderItinerary();
+    }
+
+    function closeItinerary() {
+      const overlay = document.getElementById('itinerary-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+
+    // ==================== CRISP SVG QR CODE GENERATOR ====================
+    function renderQrCode() {
+      const box = document.getElementById('qr-code-box');
+      const matrix = [
+        '11111110101001111111',
+        '10000010011011000001',
+        '10111010100101011101',
+        '10111010011101011101',
+        '10111010110001011101',
+        '10000010001011000001',
+        '11111110101011111111',
+        '00000000110100000000',
+        '10110111001011010110',
+        '01001001110100101001',
+        '11101110101110110110',
+        '00110001010011001011',
+        '10101110111001011100',
+        '00000000100110100101',
+        '11111110011010111010',
+        '10000010101001001101',
+        '10111010110110110010',
+        '10111010001011010111',
+        '10000010110100101000',
+        '11111110101110110111',
+      ];
+      const svg = createSvgEl('svg', { viewBox: '0 0 20 20', class: 'w-full h-full' });
+      matrix.forEach((row, r) => {
+        for (let c = 0; c < row.length; c++) {
+          if (row[c] === '1') {
+            svg.appendChild(createSvgEl('rect', { x: c, y: r, width: 1, height: 1, fill: '#233F2B' }));
+          }
+        }
+      });
+      box.innerHTML = '';
+      box.appendChild(svg);
+    }
+
+    // ==================== MOBILE COMPANION SIMULATOR ====================
+    function openMobileModal() {
+      const stops = getEffectivePois();
+      if (stops.length === 0) {
+        // Auto-load 25-Min Rim & Bridge loop if user previews with 0 stops
+        state.activeLoopId = 'loop-25';
+        updateRouteSummary();
+        renderItinerary();
+      }
+      state.mobileCheckpointIdx = 0;
+      state.mobileArActive = false;
+      const modal = document.getElementById('mobile-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      renderMobileCheckpoint();
+    }
+
+    function closeMobileModal() {
+      const modal = document.getElementById('mobile-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function renderMobileCheckpoint() {
+      const stops = getEffectivePois();
+      if (stops.length === 0) return;
+
+      if (state.mobileCheckpointIdx >= stops.length) state.mobileCheckpointIdx = 0;
+      if (state.mobileCheckpointIdx < 0) state.mobileCheckpointIdx = stops.length - 1;
+
+      const cp = stops[state.mobileCheckpointIdx];
+      const prevCp = state.mobileCheckpointIdx > 0 ? stops[state.mobileCheckpointIdx - 1] : null;
+      const isColocated = prevCp && prevCp.locationGroup === cp.locationGroup;
+
+      const activeLoop = state.activeLoopId ? SMART_LOOPS.find((l) => l.id === state.activeLoopId) : null;
+      document.getElementById('mobile-route-name').textContent = activeLoop ? activeLoop.name : 'Your Custom Walk';
+      document.getElementById('mobile-progress-label').textContent = `Stop ${state.mobileCheckpointIdx + 1} of ${stops.length}`;
+      document.getElementById('mobile-progress-bar').style.width = `${((state.mobileCheckpointIdx + 1) / stops.length) * 100}%`;
+
+      document.getElementById('mobile-colocated-banner').classList.toggle('hidden', !isColocated);
+      document.getElementById('mobile-cp-era').textContent = `${getEraLabel(cp.era)} • Zone ${cp.zone}`;
+      document.getElementById('mobile-cp-access').textContent = cp.stepFree ? '✓ Step-Free' : '⚠ Scramble Steps';
+      document.getElementById('mobile-cp-title').textContent = cp.title;
+      document.getElementById('mobile-cp-desc').textContent = cp.significance;
+
+      // AR Time Lens state
+      const arBtn = document.getElementById('btn-mobile-ar-toggle');
+      const arStatus = document.getElementById('mobile-ar-status');
+      const arVantage = document.getElementById('mobile-ar-vantage');
+      if (state.mobileArActive) {
+        arBtn.textContent = 'AR Active ✓';
+        arStatus.innerHTML = `<strong>${getEraLabel(cp.era)} Overlay Active:</strong> Align phone with gorge rim landmarks to compare historical structures.`;
+        arVantage.textContent = `OLIN Vantage: ${cp.olinRef}`;
+        arVantage.classList.remove('hidden');
+      } else {
+        arBtn.textContent = 'Activate View';
+        arStatus.innerHTML = 'Tap <strong>Activate View</strong> to overlay this era\'s historical architecture and OLIN vantage alignment.';
+        arVantage.classList.add('hidden');
+      }
+
+      // Checkpoint List
+      const listEl = document.getElementById('mobile-checkpoint-list');
+      listEl.innerHTML = '';
+      stops.forEach((item, i) => {
+        const isCurrent = i === state.mobileCheckpointIdx;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = isCurrent
+          ? 'w-full text-left px-2.5 py-1.5 rounded-lg bg-forest text-white text-xs font-semibold flex items-center gap-2'
+          : 'w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-mist text-forest text-xs flex items-center gap-2';
+        row.innerHTML = `
+          <span class="w-5 h-5 rounded-full text-[10px] font-display font-bold flex items-center justify-center shrink-0 ${
+            isCurrent ? 'bg-accentYellow text-charcoal' : 'bg-mist text-forest'
+          }">${i + 1}</span>
+          <span class="truncate flex-1">${item.shortLabel}</span>
+          <span class="text-[10px] opacity-75 shrink-0">${getEraLabel(item.era)}</span>
+        `;
+        row.addEventListener('click', () => {
+          state.mobileCheckpointIdx = i;
+          state.mobileArActive = false;
+          renderMobileCheckpoint();
+        });
+        listEl.appendChild(row);
+      });
+    }
+
+    // ==================== IDLE / CALL-TO-ACTION ATTRACT MODE ====================
+    function updateIdleOverlayContent() {
+      const activeEra = ERAS.find((e) => e.id === state.currentEra) || ERAS[0];
+      const decadeEl = document.getElementById('idle-era-decade');
+      const subtitleEl = document.getElementById('idle-era-subtitle');
+
+      // Re-trigger smooth fade/slide swap animation
+      decadeEl.classList.remove('idle-era-animate');
+      subtitleEl.classList.remove('idle-era-animate');
+      void decadeEl.offsetWidth;
+
+      decadeEl.textContent = activeEra.label;
+      subtitleEl.textContent = activeEra.title;
+      decadeEl.classList.add('idle-era-animate');
+      subtitleEl.classList.add('idle-era-animate');
+
+      const dotsContainer = document.getElementById('idle-progress-dots');
+      dotsContainer.innerHTML = '';
+      ERAS.forEach((era) => {
+        const isCurrent = era.id === state.currentEra;
+        const bar = document.createElement('div');
+        bar.className = isCurrent
+          ? 'h-3.5 sm:h-4 w-16 sm:w-24 rounded-full bg-accentYellow shadow-md transition-all duration-300'
+          : 'h-3.5 sm:h-4 w-8 sm:w-12 rounded-full bg-white/40 transition-all duration-300';
+        dotsContainer.appendChild(bar);
+      });
+    }
+
+    function enterIdleMode() {
+      state.isIdle = true;
+      closePoiDrawer();
+      closeItinerary();
+      closeMobileModal();
+      document.getElementById('help-modal').classList.add('hidden');
+      document.getElementById('help-modal').classList.remove('flex');
+
+      document.body.classList.add('idle-mode');
+      document.getElementById('idle-overlay').classList.remove('idle-hidden');
+
+      renderTimeline();
+      updateIdleOverlayContent();
+
+      if (idleCycleInterval) clearInterval(idleCycleInterval);
+      idleCycleInterval = setInterval(() => {
+        if (!state.isIdle) return;
+        const idx = ERAS.findIndex((e) => e.id === state.currentEra);
+        const nextIdx = (idx + 1) % ERAS.length;
+        state.currentEra = ERAS[nextIdx].id;
+        renderTimeline();
+        updateIdleOverlayContent();
+      }, IDLE_CYCLE_MS);
+    }
+
+    function exitIdleMode() {
+      if (!state.isIdle) return;
+      state.isIdle = false;
+      if (idleCycleInterval) {
+        clearInterval(idleCycleInterval);
+        idleCycleInterval = null;
+      }
+
+      document.body.classList.remove('idle-mode');
+      document.getElementById('idle-overlay').classList.add('idle-hidden');
+
+      // Open directly into the era currently shown on screen
+      renderTimeline();
+      renderMainMapPins();
+      resetInactivityTimer();
+    }
+
+    function resetInactivityTimer() {
+      if (inactivityTimeout) clearTimeout(inactivityTimeout);
+      if (state.isIdle) return;
+      inactivityTimeout = setTimeout(() => {
+        enterIdleMode();
+      }, INACTIVITY_RETURN_MS);
+    }
+
+    // ==================== EVENT LISTENERS & INITIALIZATION ====================
+    function init() {
+      renderQrCode();
+      renderTimeline();
+      renderMainMapPins();
+      updateRouteSummary();
+
+      // Street / Satellite Mode Toggle
+      const btnStreet = document.getElementById('btn-mode-street');
+      const btnSat = document.getElementById('btn-mode-satellite');
+      const mainMap = document.getElementById('main-map');
+
+      btnStreet.addEventListener('click', () => {
+        state.mapMode = 'street';
+        mainMap.classList.remove('mode-satellite');
+        btnStreet.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-forest text-white';
+        btnSat.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition text-forest hover:bg-mist';
+      });
+      btnSat.addEventListener('click', () => {
+        state.mapMode = 'satellite';
+        mainMap.classList.add('mode-satellite');
+        btnSat.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-forest text-white';
+        btnStreet.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition text-forest hover:bg-mist';
+      });
+
+      // Timeline Prev / Next
+      document.getElementById('btn-era-prev').addEventListener('click', () => {
+        const idx = ERAS.findIndex((e) => e.id === state.currentEra);
+        const prevIdx = (idx - 1 + ERAS.length) % ERAS.length;
+        setEra(ERAS[prevIdx].id);
+      });
+      document.getElementById('btn-era-next').addEventListener('click', () => {
+        const idx = ERAS.findIndex((e) => e.id === state.currentEra);
+        const nextIdx = (idx + 1) % ERAS.length;
+        setEra(ERAS[nextIdx].id);
+      });
+
+      // Kiosk Home Marker click opens High Falls Terrace POI
+      document.getElementById('kiosk-home-marker').addEventListener('click', () => {
+        openPoiDrawer('terrace');
+      });
+
+      // POI Drawer Controls & Photo Carousel Navigation
+      document.getElementById('btn-poi-close').addEventListener('click', closePoiDrawer);
+      document.getElementById('btn-poi-toggle-route').addEventListener('click', () => {
+        if (state.activePoiId) togglePoiInRoute(state.activePoiId);
+      });
+      document.getElementById('btn-poi-view-route').addEventListener('click', openItinerary);
+
+      document.getElementById('btn-carousel-prev').addEventListener('click', () => {
+        if (!state.activePoiId) return;
+        state.poiCarouselIdx -= 1;
+        renderPoiCarousel(state.activePoiId);
+      });
+      document.getElementById('btn-carousel-next').addEventListener('click', () => {
+        if (!state.activePoiId) return;
+        state.poiCarouselIdx += 1;
+        renderPoiCarousel(state.activePoiId);
+      });
+
+      // Touch swipe support on POI Photo Carousel
+      let touchStartX = 0;
+      const carouselStage = document.getElementById('poi-carousel-stage');
+      carouselStage.addEventListener('touchstart', (e) => {
+        touchStartX = e.changedTouches[0].clientX;
+      }, { passive: true });
+      carouselStage.addEventListener('touchend', (e) => {
+        if (!state.activePoiId) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        if (Math.abs(dx) > 35) {
+          state.poiCarouselIdx += dx < 0 ? 1 : -1;
+          renderPoiCarousel(state.activePoiId);
+        }
+      }, { passive: true });
+
+      // Trail Itinerary Controls
+      document.getElementById('btn-open-itinerary').addEventListener('click', openItinerary);
+      document.getElementById('btn-close-itinerary').addEventListener('click', closeItinerary);
+      document.getElementById('tab-saved').addEventListener('click', () => {
+        state.itineraryTab = 'saved';
+        renderItinerary();
+      });
+      document.getElementById('tab-loops').addEventListener('click', () => {
+        state.itineraryTab = 'loops';
+        renderItinerary();
+      });
+      document.getElementById('filter-stepfree').addEventListener('change', (e) => {
+        state.stepFreeOnly = e.target.checked;
+        updateRouteSummary();
+        renderItinerary();
+      });
+
+      // Mobile Companion Modal Controls
+      document.getElementById('btn-open-mobile').addEventListener('click', openMobileModal);
+      document.getElementById('qr-code-box').addEventListener('click', openMobileModal);
+      document.getElementById('btn-close-mobile').addEventListener('click', closeMobileModal);
+      document.getElementById('btn-mobile-prev').addEventListener('click', () => {
+        state.mobileCheckpointIdx -= 1;
+        state.mobileArActive = false;
+        renderMobileCheckpoint();
+      });
+      document.getElementById('btn-mobile-next').addEventListener('click', () => {
+        state.mobileCheckpointIdx += 1;
+        state.mobileArActive = false;
+        renderMobileCheckpoint();
+      });
+      document.getElementById('btn-mobile-ar-toggle').addEventListener('click', () => {
+        state.mobileArActive = !state.mobileArActive;
+        renderMobileCheckpoint();
+      });
+
+      // Header Help, Idle Screen & Reset Buttons
+      const helpModal = document.getElementById('help-modal');
+      document.getElementById('btn-help').addEventListener('click', () => {
+        helpModal.classList.remove('hidden');
+        helpModal.classList.add('flex');
+      });
+      const closeHelp = () => {
+        helpModal.classList.add('hidden');
+        helpModal.classList.remove('flex');
+      };
+      document.getElementById('btn-close-help').addEventListener('click', closeHelp);
+      document.getElementById('btn-help-ok').addEventListener('click', closeHelp);
+
+      document.getElementById('btn-idle').addEventListener('click', enterIdleMode);
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.savedPoiIds = [];
+        state.activeLoopId = null;
+        state.stepFreeOnly = false;
+        state.currentEra = '1600s';
+        closePoiDrawer();
+        closeItinerary();
+        closeMobileModal();
+        renderTimeline();
+        renderMainMapPins();
+        updateRouteSummary();
+      });
+
+      // Idle Screen Tap / Keyboard Start
+      const idleOverlay = document.getElementById('idle-overlay');
+      idleOverlay.addEventListener('click', exitIdleMode);
+      idleOverlay.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          exitIdleMode();
+        }
+      });
+
+      // Inactivity Auto-Return Tracking
+      ['pointerdown', 'keydown', 'touchstart'].forEach((evt) => {
+        window.addEventListener(evt, () => {
+          if (!state.isIdle) resetInactivityTimer();
+        }, { passive: true });
+      });
+
+      // Launch in Idle Attract Mode on startup
+      enterIdleMode();
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
